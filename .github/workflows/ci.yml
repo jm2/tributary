@@ -458,12 +458,40 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install system dependencies (Homebrew)
+      # Current formulae, as the release job installs them: smoke-test what the next
+      # .dmg will bundle, not the runner image's snapshot.
+      - name: Install current system dependencies (Homebrew)
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
         run: |
           brew update
-          brew install gtk4 libadwaita pkg-config create-dmg \
-            gstreamer gst-plugins-good gst-plugins-bad gst-plugins-ugly gst-libav \
-            adwaita-icon-theme
+          # gst-plugins-good/-bad/-ugly and gst-libav are old names of the one
+          # gstreamer formula, and pkg-config is pkgconf's alias: name the real
+          # formulae, so `brew outdated` resolves every one.
+          packages=(gtk4 libadwaita pkgconf create-dmg gstreamer adwaita-icon-theme)
+          brew install "${packages[@]}"
+          # brew install leaves dependencies the image already has at its versions:
+          # upgrade every outdated formula in the runtime closure too.
+          # read -a, not mapfile: macOS's /bin/bash is 3.2.
+          deps="$(brew deps --formula --union "${packages[@]}")"
+          read -r -a closure <<< "${deps//$'\n'/ }"
+          # brew outdated exits 1 when a named formula is outdated.
+          names="$(brew outdated --formula --quiet "${packages[@]}" "${closure[@]}")" || true
+          read -r -a outdated <<< "${names//$'\n'/ }"
+          if (( ${#outdated[@]} )); then
+            brew upgrade --formula "${outdated[@]}"
+          fi
+          if ! stale="$(brew outdated --formula "${packages[@]}" "${closure[@]}")" || [[ -n "$stale" ]]; then
+            echo "Homebrew formulae still outdated:" >&2
+            echo "$stale" >&2
+            exit 1
+          fi
+          # The release job lists these in its summary; brew list fails if a tracked
+          # library is no longer installed, so a drifted list fails here first.
+          rows="$(awk -F'\t' '$1 == "homebrew" { printf "%s ", $2 }' build-aux/packaging/bundled-versions.txt)"
+          read -r -a tracked <<< "$rows"
+          (( ${#tracked[@]} )) || { echo "no homebrew rows in bundled-versions.txt" >&2; exit 1; }
+          brew list --versions "${tracked[@]}"
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master

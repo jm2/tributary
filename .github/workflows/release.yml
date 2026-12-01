@@ -247,7 +247,15 @@ jobs:
           ref: ${{ needs.prepare.outputs.build_ref }}
           persist-credentials: false
 
-      - name: Install system dependencies (Homebrew)
+      # The runner image's Homebrew is a snapshot from when the image was built, and
+      # `brew update` alone doesn't refresh it: `brew install` leaves the dependencies
+      # the image already has at their versions. v0.7.5's first build bundled GLib
+      # 2.90.1 and zstd 1.5.7 although 2.90.2 and 1.6.0 were out. Update once, install,
+      # upgrade the whole runtime closure, and refuse to package if any of it is still
+      # outdated.
+      - name: Install current system dependencies (Homebrew)
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
         run: |
           brew update
           # The macos-15 runner image ships stray symlinks into openssl@1.1
@@ -257,9 +265,35 @@ jobs:
           prefix="$(brew --prefix)"
           find "$prefix/bin" "$prefix/include" "$prefix/lib" "$prefix/share" "$prefix/etc" \
             -maxdepth 2 -type l -lname '*/openssl@1.1/*' -print -delete 2>/dev/null || true
-          brew install gtk4 libadwaita pkg-config create-dmg \
-            gstreamer gst-plugins-good gst-plugins-bad gst-plugins-ugly gst-libav \
-            adwaita-icon-theme
+          # gst-plugins-good/-bad/-ugly and gst-libav are old names of the one
+          # gstreamer formula, and pkg-config is pkgconf's alias: name the real
+          # formulae, so `brew outdated` resolves every one.
+          packages=(gtk4 libadwaita pkgconf create-dmg gstreamer adwaita-icon-theme)
+          brew install "${packages[@]}"
+          # brew install leaves dependencies the image already has at its versions:
+          # upgrade every outdated formula in the runtime closure too.
+          # read -a, not mapfile: macOS's /bin/bash is 3.2.
+          deps="$(brew deps --formula --union "${packages[@]}")"
+          read -r -a closure <<< "${deps//$'\n'/ }"
+          # brew outdated exits 1 when a named formula is outdated.
+          names="$(brew outdated --formula --quiet "${packages[@]}" "${closure[@]}")" || true
+          read -r -a outdated <<< "${names//$'\n'/ }"
+          if (( ${#outdated[@]} )); then
+            brew upgrade --formula "${outdated[@]}"
+          fi
+          if ! stale="$(brew outdated --formula "${packages[@]}" "${closure[@]}")" || [[ -n "$stale" ]]; then
+            echo "Homebrew formulae still outdated:" >&2
+            echo "$stale" >&2
+            exit 1
+          fi
+          # The libraries the daily Bundled libraries check tracks, in the run summary;
+          # brew list fails if one is no longer installed, so the tracked list cannot
+          # drift from the bundle.
+          rows="$(awk -F'\t' '$1 == "homebrew" { printf "%s ", $2 }' build-aux/packaging/bundled-versions.txt)"
+          read -r -a tracked <<< "$rows"
+          (( ${#tracked[@]} )) || { echo "no homebrew rows in bundled-versions.txt" >&2; exit 1; }
+          versions="$(brew list --versions "${tracked[@]}")"
+          { echo '### Bundled Homebrew libraries'; echo '```'; echo "$versions"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           # Record the exact Homebrew formulae bundled into the .dmg.
           brew list --versions
 
