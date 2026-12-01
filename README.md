@@ -305,7 +305,9 @@ TLS, and general-purpose cryptography are unaffected. Windows and macOS bundles 
 GStreamer plugins Tributary uses for audio playback and include `THIRD-PARTY-NOTICES.txt` with the
 bundled components' licenses. The
 [release component policy](docs/release-component-policy.md) describes exactly what each
-platform's packaging validates.
+platform's packaging validates. These bundles don't get a distribution's security updates: the
+daily [Bundled libraries](.github/workflows/bundled-libraries.yml) workflow opens an issue when
+MSYS2 or Homebrew updates a library they ship, so the packages can be rebuilt and released.
 
 ### Flatpak (Linux)
 
@@ -474,7 +476,8 @@ for instrumentation noise.
 
 CI automatically runs on every push/PR:
 - **Security audit** — `cargo audit` checks the workspace's single `Cargo.lock` (application and
-  fuzz harness) against the RustSec Advisory Database
+  fuzz harness) against the RustSec Advisory Database, and again on `main` daily
+  (`.github/workflows/security-audit.yml`) so a newly published advisory is caught between pushes
 - **Pedantic Clippy** — `clippy::pedantic` + `clippy::nursery` with `-D warnings`
 - **Code coverage** — pinned `cargo-llvm-cov` Linux x86_64 line-floor gate, plus an HTML report
   uploaded as a CI artifact
