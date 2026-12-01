@@ -1,7 +1,9 @@
 # CI's Security Audit runs `cargo audit` on every push and pull request, but an
 # advisory published between pushes would wait for the next one. Audit main's
-# Cargo.lock daily with the same cargo-audit and .cargo/audit.toml; a failed
-# scheduled run notifies the repository owner. The full CI stays off the schedule.
+# Cargo.lock daily with the same cargo-audit and .cargo/audit.toml. GitHub emails a
+# failed scheduled run to whoever last changed the cron line (subject to their
+# Actions notification settings), and the Actions tab shows it. The full CI stays
+# off the schedule.
 # (The libraries bundled into the Windows and macOS packages are
 # bundled-libraries.yml's job.)
 name: Daily security audit

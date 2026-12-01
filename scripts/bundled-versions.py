@@ -19,7 +19,6 @@ from packages.msys2.org, Homebrew's from formulae.brew.sh.
 """
 import argparse
 import json
-import re
 import sys
 import urllib.parse
 import urllib.request
@@ -57,9 +56,13 @@ class QueryError(Exception):
 
 
 def fetch_json(url):
+    # Only the fixed https:// API URLs above; urllib would also open file:// URLs.
+    if not url.startswith("https://"):
+        raise QueryError(f"{url}: not an https URL")
     headers = {"User-Agent": "tributary-bundled-versions", "Accept": "application/json"}
     try:
-        with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=60) as r:
+        request = urllib.request.Request(url, headers=headers)
+        with urllib.request.urlopen(request, timeout=60) as r:  # nosec B310 (https only, checked above)
             return json.load(r)
     except (OSError, ValueError) as e:
         raise QueryError(f"{url}: {e}") from e
@@ -113,7 +116,8 @@ SOURCE_NAMES = {
 
 
 def main():
-    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap = argparse.ArgumentParser(
+        description="Track the security-relevant libraries inside Tributary's Windows and macOS bundles.")
     mode = ap.add_mutually_exclusive_group(required=True)
     mode.add_argument("--check", action="store_true")
     mode.add_argument("--write", action="store_true")

@@ -12,6 +12,7 @@ const DEPENDABOT_CONFIG: &str = include_str!("../.github/dependabot.yml");
 const DEPENDABOT_AUTOMERGE: &str = include_str!("../.github/workflows/dependabot-automerge.yml");
 const RELEASE_WORKFLOW: &str = include_str!("../.github/workflows/release.yml");
 const FUZZ_WORKFLOW: &str = include_str!("../.github/workflows/fuzz.yml");
+const SECURITY_AUDIT_WORKFLOW: &str = include_str!("../.github/workflows/security-audit.yml");
 const PACKIT_CONFIG: &str = include_str!("../.packit.yaml");
 const REFINERY_CONFIG: &str = include_str!("../docs/refinery-config.md");
 const COVERAGE_BASELINE: &str = include_str!("../coverage-baseline.txt");
@@ -2015,10 +2016,12 @@ fn hosted_ai_reviewer_remains_decommissioned() {
     assert_eq!(
         workflows,
         [
+            "bundled-libraries.yml",
             "ci.yml",
             "dependabot-automerge.yml",
             "fuzz.yml",
-            "release.yml"
+            "release.yml",
+            "security-audit.yml"
         ],
         "the complete workflow set must stay explicit; review every addition"
     );
@@ -2342,6 +2345,7 @@ fn cargo_installed_tools_are_exact_locked_releases() {
         ("ci.yml", CI_WORKFLOW),
         ("release.yml", RELEASE_WORKFLOW),
         ("fuzz.yml", FUZZ_WORKFLOW),
+        ("security-audit.yml", SECURITY_AUDIT_WORKFLOW),
         ("build-linux.sh", BUILD_LINUX),
         ("build-macos.sh", BUILD_MACOS),
         ("build-windows.ps1", BUILD_WINDOWS),
@@ -2357,6 +2361,30 @@ fn cargo_installed_tools_are_exact_locked_releases() {
             );
         }
     }
+}
+
+#[test]
+fn daily_security_audit_runs_the_same_cargo_audit_as_ci() {
+    let install = |source: &str| -> Vec<String> {
+        source
+            .lines()
+            .filter(|line| line.contains("cargo install cargo-audit"))
+            .map(|line| line.trim().to_owned())
+            .collect()
+    };
+    let ci = install(CI_WORKFLOW);
+    assert_eq!(ci.len(), 1, "ci.yml must install cargo-audit exactly once");
+    assert_eq!(
+        install(SECURITY_AUDIT_WORKFLOW),
+        ci,
+        "the daily security audit must install the cargo-audit release CI installs"
+    );
+    assert!(
+        SECURITY_AUDIT_WORKFLOW
+            .lines()
+            .any(|line| line.trim() == "run: cargo audit"),
+        "the daily security audit must run plain `cargo audit` with .cargo/audit.toml, like CI"
+    );
 }
 
 #[test]

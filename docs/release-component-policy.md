@@ -143,7 +143,11 @@ list changes. When a change fixes a security problem, rebuild and release.
 
 When preparing a release, record the versions the release builds will bundle:
 `python3 scripts/bundled-versions.py --write`, committed with the release preparation, so the
-check starts again from what shipped. `--check` prints what moved since then.
+check starts again from what shipped. Run it before the release builds, never after: it records
+what the sources offer when it runs, so a version published after the builds installed theirs
+would be recorded as shipped and never reported. Run before, a version published in between
+shows as moved and keeps the issue open, which is the safe direction. `--check` prints what moved
+since the recorded versions.
 
 ## Review boundary
 
