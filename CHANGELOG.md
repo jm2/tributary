@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.5] — 2026-12-01
+
+A security release for the Windows and macOS downloads.
+
+### Security
+
+- **Windows and macOS library updates** — The Windows and macOS downloads now include GLib
+  2.90.2, which fixes CVE-2026-102038 (argument injection when GLib starts a program on Windows),
+  a stack buffer overflow in GRegex and memory-safety bugs in GDBus, and zstd 1.6.0, which fixes
+  CVE-2026-124851 (uninitialised memory exposed when decompressing malformed data) and other
+  memory-safety bugs. The Windows download also includes GTK 4.24.2, which fixes a use-after-free
+  and other memory-safety bugs in its CSS parser. The Linux packages use your distribution's
+  libraries, and the Flatpak uses its runtime's, so they get these fixes from there.
+
+### Changed
+
+- **Daily security checks** — The libraries bundled into the Windows and macOS downloads, and
+  Tributary's own dependencies, are now checked for security updates every day instead of every
+  week, so a fix reaches a release sooner.
+
 ## [0.7.4] — 2026-11-23
 
 ### Added
@@ -864,7 +884,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `.desktop` file and AppStream metainfo for Linux desktop integration.
 - Windows resource file with icon embedding.
 
-[Unreleased]: https://github.com/jm2/tributary/compare/v0.7.4...HEAD
+[Unreleased]: https://github.com/jm2/tributary/compare/v0.7.5...HEAD
+[0.7.5]: https://github.com/jm2/tributary/compare/v0.7.4...v0.7.5
 [0.7.4]: https://github.com/jm2/tributary/compare/v0.7.3...v0.7.4
 [0.7.3]: https://github.com/jm2/tributary/compare/v0.7.2...v0.7.3
 [0.7.2]: https://github.com/jm2/tributary/compare/v0.7.1...v0.7.2
