@@ -129,6 +129,22 @@ release-contents gate rejects a bundle without the notices, the GNU texts, or th
 Some MSYS2 packages ship no license file at all (for example libvorbis, libtheora, and libvpx);
 their entries say so and point to the exact source package, which contains the upstream license.
 
+## Bundled library updates
+
+The Windows and macOS bundles don't get a distribution's security updates: a fix in a bundled
+library reaches users only when Tributary is rebuilt and released.
+`build-aux/packaging/bundled-versions.txt` records the versions of the security-relevant
+libraries (GStreamer and its plugins, FFmpeg, the audio codec libraries, libsoup, GLib, GTK and
+the image parsers; the list and its reasons are in `scripts/bundled-versions.py`) that MSYS2 and
+Homebrew offered at the last release. The daily
+[Bundled libraries](../.github/workflows/bundled-libraries.yml) workflow compares them with what
+those sources offer now and keeps one issue open listing what moved, with a comment whenever the
+list changes. When a change fixes a security problem, rebuild and release.
+
+When preparing a release, record the versions the release builds will bundle:
+`python3 scripts/bundled-versions.py --write`, committed with the release preparation, so the
+check starts again from what shipped. `--check` prints what moved since then.
+
 ## Review boundary
 
 Any change that weakens the denied list, adds a new bundled media framework/plugin source, enables

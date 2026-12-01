@@ -9,6 +9,10 @@
 #
 # `cooldown` delays opening update PRs until a few days after a release, giving
 # bad/yanked releases time to be pulled before they can be auto-merged.
+#
+# Every ecosystem is checked daily. Security updates (on in the repository's
+# settings) don't wait for the schedule or the cooldown: Dependabot opens them as
+# soon as an advisory is published.
 
 version: 2
 updates:
@@ -19,7 +23,7 @@ updates:
   - package-ecosystem: "cargo"
     directory: "/"
     schedule:
-      interval: "weekly"
+      interval: "daily"
     open-pull-requests-limit: 10
     cooldown:
       default-days: 5
@@ -60,14 +64,14 @@ updates:
   - package-ecosystem: "rust-toolchain"
     directory: "/.github"
     schedule:
-      interval: "weekly"
+      interval: "daily"
     open-pull-requests-limit: 1
 
   # ── GitHub Actions (the `uses:` pins in .github/workflows/*) ───────────────
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
-      interval: "weekly"
+      interval: "daily"
     open-pull-requests-limit: 10
     cooldown:
       default-days: 5

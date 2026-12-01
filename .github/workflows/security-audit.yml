@@ -1,0 +1,34 @@
+# CI's Security Audit runs `cargo audit` on every push and pull request, but an
+# advisory published between pushes would wait for the next one. Audit main's
+# Cargo.lock daily with the same cargo-audit and .cargo/audit.toml; a failed
+# scheduled run notifies the repository owner. The full CI stays off the schedule.
+# (The libraries bundled into the Windows and macOS packages are
+# bundled-libraries.yml's job.)
+name: Daily security audit
+
+on:
+  schedule:
+    - cron: "53 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  audit:
+    name: Security Audit (daily)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The version CI's Security Audit installs (ci.yml); keep them in lockstep.
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --locked --version 0.22.2
+
+      - name: Audit Cargo.lock
+        run: cargo audit
