@@ -49,6 +49,15 @@
   </screenshots>
 
   <releases>
+    <release version="0.7.5" date="2026-12-01">
+      <description>
+        <p>A security release for the Windows and macOS downloads:</p>
+        <ul>
+          <li>GLib, zstd and, on Windows, GTK were updated to fix published security flaws</li>
+          <li>Bundled libraries and dependencies are now checked for security updates daily</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.7.4" date="2026-11-23">
       <description>
         <p>A small release with a new setting, an import fix and security updates:</p>
