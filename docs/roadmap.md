@@ -30,8 +30,9 @@ fixed the EQ button's icon in system-wide installs, and updated network and hash
 security advisories. 0.7.3 (2026-11-12) kept the browser lists' selected entries in view.
 0.7.4 (2026-11-23) added a switch to stop scanning mounted devices, imported Opus files named
 `.ogg`, and updated SQLite and the URL library for security advisories. 0.7.5 (2026-12-01)
-updated GLib, zstd and GTK in the Windows and macOS downloads for security advisories. The next
-release gets the same real-server and hardware checks, listed as V5 in [`task.md`](task.md).
+updated GLib and zstd in the Windows and macOS downloads, and GTK in the Windows download, for
+security advisories. The next release gets the same real-server and hardware checks, listed as
+V5 in [`task.md`](task.md).
 
 ## Next
 
