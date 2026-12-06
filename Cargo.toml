@@ -1,6 +1,6 @@
 [package]
 name = "tributary"
-version = "0.7.4"
+version = "0.7.5"
 edition = "2021"
 rust-version = "1.94"
 description = "A high-performance, Rhythmbox-style media manager with unified local and remote backends"
@@ -101,7 +101,7 @@ zeroize = "1"
 keyring-core = "1"
 
 # mDNS service discovery (Subsonic/DAAP auto-detect)
-mdns-sd = "0.21"
+mdns-sd = "0.22"
 
 # DAAP/DMAP binary protocol parsing
 nom = "8"
