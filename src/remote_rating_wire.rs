@@ -56,4 +56,23 @@ mod tests {
             );
         }
     }
+
+    /// RUSTSEC-2026-0650: a rating decodes through `serde_json::Value`, whose
+    /// private `RawValue` key let a server nest documents past the parser's
+    /// depth limit and overflow the stack, aborting the process.
+    #[test]
+    fn nested_raw_value_documents_are_rejected_without_overflowing() {
+        let mut rating = "1".to_string();
+        for _ in 0..160 {
+            let text = format!("{}{rating}{}", "[".repeat(120), "]".repeat(120))
+                .replace('\\', "\\u005c")
+                .replace('"', "\\u0022");
+            rating = format!(r#"{{"$serde_json::private::RawValue":"{text}"}}"#);
+        }
+
+        for field in ["integer", "decimal"] {
+            let json = format!(r#"{{"{field}": {rating}}}"#);
+            assert!(serde_json::from_str::<OptionalRatings>(&json).is_err());
+        }
+    }
 }
