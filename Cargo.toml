@@ -64,7 +64,7 @@ sea-orm-migration = { version = "2", features = ["sqlx-sqlite", "runtime-tokio"]
 lofty = "0.25"
 
 # Local backend — filesystem watching
-notify = "8"
+notify = "9"
 walkdir = "2"
 
 # Thread bridging (GTK ↔ tokio)
