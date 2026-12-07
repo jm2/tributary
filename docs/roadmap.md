@@ -1,6 +1,6 @@
 # Tributary roadmap
 
-Last reviewed: 2026-12-01.
+Last reviewed: 2026-12-07.
 
 This page describes where Tributary is heading. It is a direction, not a release promise.
 **GitHub issues are the source of truth** for scope, acceptance, and state;
@@ -19,7 +19,7 @@ what works today, and the [changelog](../CHANGELOG.md) lists what changed.
 - **Link the issue.** Implementing PRs say `Closes #N` or `Refs #N`; closing the issue is how the
   work is marked done.
 
-## Now: after 0.7.5
+## Now: after 0.7.6
 
 0.7.0 was released on 2026-09-29 with the 2026-09-23 review's fixes and the Download, Copy to
 Device, drag-to-file-manager, graphic equalizer, folder browsing, album artwork, and
@@ -31,8 +31,9 @@ security advisories. 0.7.3 (2026-11-12) kept the browser lists' selected entries
 0.7.4 (2026-11-23) added a switch to stop scanning mounted devices, imported Opus files named
 `.ogg`, and updated SQLite and the URL library for security advisories. 0.7.5 (2026-12-01)
 updated GLib and zstd in the Windows and macOS downloads, and GTK in the Windows download, for
-security advisories. The next release gets the same real-server and hardware checks, listed as
-V5 in [`task.md`](task.md).
+security advisories. 0.7.6 (2026-12-07) updated the JSON library, and libraries in the Windows and
+macOS downloads, for security advisories. The next release gets the same real-server and hardware
+checks, listed as V5 in [`task.md`](task.md).
 
 ## Next
 

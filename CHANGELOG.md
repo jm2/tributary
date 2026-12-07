@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.6] — 2026-12-07
+
+A security release.
+
+### Security
+
+- **Crash from a malicious music server** — Updated the JSON library to fix a published flaw that
+  let a malicious or compromised music server crash Tributary with a crafted reply
+  (RUSTSEC-2026-0650). The update also fixes RUSTSEC-2026-0649, which didn't affect Tributary.
+- **Windows and macOS library updates** — The macOS download now includes mpg123 1.34.1, which
+  fixes overflows when decoding malformed MP3 data. Both downloads include xz 5.8.5, which fixes
+  memory-safety bugs, mostly in compression, which Tributary doesn't use. The Linux packages use
+  your distribution's libraries, and the Flatpak uses its runtime's, so they get these fixes from
+  there.
+
+### Changed
+
+- **Maintenance** — Routine dependency updates, including mDNS discovery, credential storage, HTTP
+  and hashing, and one unused dependency removed.
+
 ## [0.7.5] — 2026-12-01
 
 A security release for the Windows and macOS downloads.
@@ -884,7 +904,8 @@ A security release for the Windows and macOS downloads.
 - `.desktop` file and AppStream metainfo for Linux desktop integration.
 - Windows resource file with icon embedding.
 
-[Unreleased]: https://github.com/jm2/tributary/compare/v0.7.5...HEAD
+[Unreleased]: https://github.com/jm2/tributary/compare/v0.7.6...HEAD
+[0.7.6]: https://github.com/jm2/tributary/compare/v0.7.5...v0.7.6
 [0.7.5]: https://github.com/jm2/tributary/compare/v0.7.4...v0.7.5
 [0.7.4]: https://github.com/jm2/tributary/compare/v0.7.3...v0.7.4
 [0.7.3]: https://github.com/jm2/tributary/compare/v0.7.2...v0.7.3

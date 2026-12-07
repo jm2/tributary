@@ -1,6 +1,6 @@
 # Tributary backlog index
 
-Last reconciled: 2026-12-01 (0.7.5 released; earlier release dates are in the changelog).
+Last reconciled: 2026-12-07 (0.7.6 released; earlier release dates are in the changelog).
 
 **GitHub issues are the source of truth.** Each issue holds its own scope, acceptance criteria,
 discussion, and state. This file only maps the stable IDs used in older docs, commits, and PR
