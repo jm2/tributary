@@ -16,8 +16,8 @@ A security release.
 - **Crash from a malicious music server** — Updated the JSON library to fix a published flaw that
   let a malicious or compromised music server crash Tributary with a crafted reply
   (RUSTSEC-2026-0650). The update also fixes RUSTSEC-2026-0649, which didn't affect Tributary.
-- **Windows and macOS library updates** — The macOS download now includes mpg123 1.34.1, which
-  fixes overflows when decoding malformed MP3 data. Both downloads include xz 5.8.5, which fixes
+- **Windows and macOS library updates** — The Windows and macOS downloads now include mpg123
+  1.34.1, which fixes overflows when decoding malformed MP3 data, and xz 5.8.5, which fixes
   memory-safety bugs, mostly in compression, which Tributary doesn't use. The Linux packages use
   your distribution's libraries, and the Flatpak uses its runtime's, so they get these fixes from
   there.
