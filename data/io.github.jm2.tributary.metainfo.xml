@@ -49,6 +49,15 @@
   </screenshots>
 
   <releases>
+    <release version="0.7.6" date="2026-12-07">
+      <description>
+        <p>A security release:</p>
+        <ul>
+          <li>A malicious music server can no longer crash Tributary with a crafted reply</li>
+          <li>On Windows and macOS, bundled libraries were updated with security fixes</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.7.5" date="2026-12-01">
       <description>
         <p>A security release for the Windows and macOS downloads:</p>
