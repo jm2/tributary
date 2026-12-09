@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Maintenance** — Routine dependency updates, including file watching, mDNS discovery and TLS.
+
 ## [0.7.6] — 2026-12-07
 
 A security release.
