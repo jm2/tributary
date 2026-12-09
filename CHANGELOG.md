@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Fixed port for Chromecast** — Preferences can set a fixed port for the connection Chromecast
+  devices make to Tributary to fetch audio, so a firewall needs only one rule to allow them. By
+  default Tributary still picks a free port each time. If the fixed port is in use, Tributary falls
+  back to a free one. (#483)
+
 ### Changed
 
 - **Maintenance** — Routine dependency updates, including file watching, mDNS discovery and TLS.

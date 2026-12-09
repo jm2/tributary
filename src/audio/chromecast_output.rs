@@ -96,6 +96,8 @@ pub struct ChromecastOutput {
     volume: f64,
     current_state: Arc<Mutex<CastPlayback>>,
     cast_server: Arc<Mutex<Option<CastHttpServer>>>,
+    /// The user's fixed port for the LAN media server, if they set one.
+    http_port: Option<std::num::NonZeroU16>,
     rt_handle: Option<tokio::runtime::Handle>,
     intent_epoch: Arc<AtomicU64>,
     worker_tx: WorkerCommandSender,
@@ -2553,6 +2555,7 @@ impl ChromecastOutput {
             volume: initial_volume,
             current_state,
             cast_server: Arc::new(Mutex::new(None)),
+            http_port: None,
             rt_handle: tokio::runtime::Handle::try_current().ok(),
             intent_epoch,
             worker_tx,
@@ -2562,6 +2565,14 @@ impl ChromecastOutput {
     #[must_use]
     pub fn with_runtime(mut self, handle: tokio::runtime::Handle) -> Self {
         self.rt_handle = Some(handle);
+        self
+    }
+
+    /// Prefer `port` for the LAN media server that receivers fetch local
+    /// files and proxied streams from. `None` keeps an OS-assigned port.
+    #[must_use]
+    pub const fn with_http_port(mut self, port: Option<std::num::NonZeroU16>) -> Self {
+        self.http_port = port;
         self
     }
 
@@ -2743,7 +2754,10 @@ impl ChromecastOutput {
                 .as_ref()
                 .ok_or_else(|| CastFailure::new("media server startup"))?;
             let server = runtime
-                .block_on(CastHttpServer::start_for_target(self.device_address))
+                .block_on(CastHttpServer::start_for_target(
+                    self.device_address,
+                    self.http_port,
+                ))
                 .map_err(|error| opaque_cast_failure("media server startup", error))?;
             info!(
                 bind = %server.addr(),
@@ -5607,6 +5621,7 @@ mod tests {
                 volume: initial_volume,
                 current_state,
                 cast_server: Arc::new(Mutex::new(None)),
+                http_port: None,
                 rt_handle: None,
                 intent_epoch,
                 worker_tx,

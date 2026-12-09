@@ -54,10 +54,14 @@
 //!   beyond that gets `503 Service Unavailable` with `Retry-After: 1` before
 //!   any file, blocking worker, or upstream fetch is started, so a
 //!   misbehaving device on the network cannot pile up unbounded work.
-//! - **OS-assigned port**: Uses port 0 for dynamic assignment.
+//! - **OS-assigned port by default**: Uses port 0 for dynamic assignment.
+//!   The Chromecast entry point can prefer a user-configured port instead, so
+//!   one firewall rule covers it; if that port can't be bound, it falls back
+//!   to an OS-assigned one.
 //! - **Graceful shutdown**: Can be stopped when no longer needed.
 
 use std::net::SocketAddr;
+use std::num::NonZeroU16;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -73,7 +77,7 @@ use dashmap::DashMap;
 use futures::StreamExt;
 use tokio::net::TcpListener;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
-use tracing::{debug, error, info};
+use tracing::{debug, error, info, warn};
 use url::Url;
 use uuid::Uuid;
 
@@ -495,6 +499,24 @@ fn routing_aware_lan_bind_address_for_target(target: SocketAddr) -> Option<std::
     }
 }
 
+/// Reject bind addresses that can't produce a receiver-usable ticket URL:
+/// unspecified addresses, and scoped or link-local IPv6, whose interface scope
+/// a portable URL can't carry.
+fn validate_bind_address(bind_addr: SocketAddr) -> anyhow::Result<()> {
+    if bind_addr.ip().is_unspecified() {
+        anyhow::bail!("Cast HTTP server requires a specific bind address");
+    }
+    if let SocketAddr::V6(addr) = bind_addr {
+        if addr.scope_id() != 0 || addr.ip().is_unicast_link_local() {
+            anyhow::bail!(
+                "Cast HTTP server cannot form a portable receiver URL for scoped or \
+                 link-local IPv6"
+            );
+        }
+    }
+    Ok(())
+}
+
 /// A running cast HTTP server instance.
 pub struct CastHttpServer {
     /// The socket address the server is listening on (LAN IP + port).
@@ -516,7 +538,13 @@ impl CastHttpServer {
     /// This is what keeps an IPv6-only discovery-time publication reachable
     /// when the user selects that V6 device on a host whose V4 interface is
     /// the only thing blind first-match would have surfaced.
-    pub(crate) async fn start_for_target(target: SocketAddr) -> anyhow::Result<Self> {
+    ///
+    /// `preferred_port` is the user's fixed port, if they set one; see
+    /// [`Self::start_on_preferring_port`].
+    pub(crate) async fn start_for_target(
+        target: SocketAddr,
+        preferred_port: Option<NonZeroU16>,
+    ) -> anyhow::Result<Self> {
         let bind_ip = routing_aware_lan_bind_address_for_target(target).ok_or_else(|| {
             anyhow::anyhow!(
                 "No LAN-routable address can be selected for receiver target {target} — \
@@ -524,7 +552,37 @@ impl CastHttpServer {
             )
         })?;
 
-        Self::start_on(SocketAddr::from((bind_ip, 0))).await
+        Self::start_on_preferring_port(SocketAddr::from((bind_ip, 0)), preferred_port).await
+    }
+
+    /// Start a server on `bind_addr`'s IP address, trying `preferred_port`
+    /// first when one is given.
+    ///
+    /// A fixed port lets a host firewall allow receivers with a single rule.
+    /// If that port can't be bound (another Tributary instance or another
+    /// service holds it, or the OS reserves it), this logs a warning and uses
+    /// an OS-assigned port instead, so casting still works wherever the
+    /// firewall allows it. The port in `bind_addr` is ignored, as in
+    /// [`Self::start_on`], and the address rules are the same.
+    pub(crate) async fn start_on_preferring_port(
+        bind_addr: SocketAddr,
+        preferred_port: Option<NonZeroU16>,
+    ) -> anyhow::Result<Self> {
+        validate_bind_address(bind_addr)?;
+        let upstream = UpstreamMediaClient::new()?;
+        if let Some(port) = preferred_port {
+            let mut fixed = bind_addr;
+            fixed.set_port(port.get());
+            match TcpListener::bind(fixed).await {
+                Ok(listener) => return Self::serve(listener, upstream),
+                Err(error) => warn!(
+                    port = port.get(),
+                    %error,
+                    "Cannot listen on the configured cast port; using an OS-assigned port"
+                ),
+            }
+        }
+        Self::start_on_with_upstream_client(bind_addr, upstream).await
     }
 
     /// Start a cast-compatible media server on the requested local address.
@@ -549,19 +607,14 @@ impl CastHttpServer {
         mut bind_addr: SocketAddr,
         upstream: UpstreamMediaClient,
     ) -> anyhow::Result<Self> {
-        if bind_addr.ip().is_unspecified() {
-            anyhow::bail!("Cast HTTP server requires a specific bind address");
-        }
-        if let SocketAddr::V6(addr) = bind_addr {
-            if addr.scope_id() != 0 || addr.ip().is_unicast_link_local() {
-                anyhow::bail!(
-                    "Cast HTTP server cannot form a portable receiver URL for scoped or \
-                     link-local IPv6"
-                );
-            }
-        }
+        validate_bind_address(bind_addr)?;
         bind_addr.set_port(0);
+        let listener = TcpListener::bind(bind_addr).await?;
+        Self::serve(listener, upstream)
+    }
 
+    /// Serve cast routes on an already-bound listener.
+    fn serve(listener: TcpListener, upstream: UpstreamMediaClient) -> anyhow::Result<Self> {
         let media = Arc::new(DashMap::new());
         let state = ServerState {
             media: media.clone(),
@@ -573,7 +626,6 @@ impl CastHttpServer {
             .route("/cast/{id}", get(serve_media))
             .with_state(state);
 
-        let listener = TcpListener::bind(bind_addr).await?;
         let addr = listener.local_addr()?;
 
         info!(addr = %addr, "Cast HTTP server listening");
@@ -1651,6 +1703,79 @@ mod tests {
             requested.port(),
             "the occupied caller-supplied port must be replaced with zero"
         );
+    }
+
+    #[tokio::test]
+    async fn start_on_preferring_port_listens_on_a_free_preferred_port() {
+        let free = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+            .await
+            .expect("find a free port")
+            .local_addr()
+            .expect("free address")
+            .port();
+        let preferred = NonZeroU16::new(free).expect("an OS-assigned port is nonzero");
+
+        let server = CastHttpServer::start_on_preferring_port(
+            SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+            Some(preferred),
+        )
+        .await
+        .expect("bind the preferred port");
+
+        assert_eq!(server.addr(), SocketAddr::from((Ipv4Addr::LOCALHOST, free)));
+        assert_eq!(
+            server.ticket_url("opaque.flac"),
+            format!("http://127.0.0.1:{free}/cast/opaque.flac")
+        );
+    }
+
+    #[tokio::test]
+    async fn start_on_preferring_port_falls_back_when_the_port_is_taken() {
+        let taken = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+            .await
+            .expect("hold a port");
+        let port = taken.local_addr().expect("held address").port();
+
+        let server = CastHttpServer::start_on_preferring_port(
+            SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+            NonZeroU16::new(port),
+        )
+        .await
+        .expect("fall back to an OS-assigned port");
+
+        assert_eq!(server.addr().ip(), IpAddr::V4(Ipv4Addr::LOCALHOST));
+        assert_ne!(server.addr().port(), 0);
+        assert_ne!(server.addr().port(), port);
+    }
+
+    #[tokio::test]
+    async fn start_on_preferring_port_without_a_port_uses_an_os_assigned_one() {
+        let server = CastHttpServer::start_on_preferring_port(
+            SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+            None,
+        )
+        .await
+        .expect("bind an OS-assigned port");
+
+        assert_eq!(server.addr().ip(), IpAddr::V4(Ipv4Addr::LOCALHOST));
+        assert_ne!(server.addr().port(), 0);
+    }
+
+    #[tokio::test]
+    async fn start_on_preferring_port_keeps_the_address_rules() {
+        let preferred = NonZeroU16::new(8090);
+        for requested in [
+            SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0)),
+            SocketAddr::from((Ipv6Addr::UNSPECIFIED, 0)),
+            SocketAddr::V6(SocketAddrV6::new(Ipv6Addr::LOCALHOST, 0, 0, 7)),
+        ] {
+            assert!(
+                CastHttpServer::start_on_preferring_port(requested, preferred)
+                    .await
+                    .is_err(),
+                "{requested} must be rejected even with a preferred port"
+            );
+        }
     }
 
     #[tokio::test]

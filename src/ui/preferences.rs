@@ -179,10 +179,52 @@ pub struct AppConfig {
     /// host) are listed under Devices and scanned for music. Default: true.
     #[serde(default = "default_scan_local_devices")]
     pub scan_local_devices: bool,
+    /// Fixed port for the media server Chromecast devices fetch audio from,
+    /// so a single firewall rule can allow them. `None` (the default) uses an
+    /// OS-assigned port. A value outside [`CAST_HTTP_PORTS`] reads as `None`
+    /// rather than failing the whole file.
+    #[serde(default, deserialize_with = "deserialize_cast_http_port")]
+    pub cast_http_port: Option<u16>,
+}
+
+impl AppConfig {
+    /// The fixed Chromecast media-server port, if one is set and valid.
+    pub fn cast_http_port(&self) -> Option<std::num::NonZeroU16> {
+        self.cast_http_port
+            .filter(|port| CAST_HTTP_PORTS.contains(port))
+            .and_then(std::num::NonZeroU16::new)
+    }
 }
 
 fn default_scan_local_devices() -> bool {
     true
+}
+
+/// Ports a user can choose for the Chromecast media server: unprivileged ones,
+/// so binding never needs elevated rights.
+pub const CAST_HTTP_PORTS: std::ops::RangeInclusive<u16> = 1024..=u16::MAX;
+
+/// The port Preferences offers when the fixed port is first turned on.
+const DEFAULT_CAST_HTTP_PORT: u16 = 8090;
+
+/// Read `cast_http_port` without letting a bad value discard the rest of the
+/// configuration: anything other than a port in [`CAST_HTTP_PORTS`] reads as
+/// `None`, the OS-assigned default.
+fn deserialize_cast_http_port<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<u16>, D::Error> {
+    let value = serde_json::Value::deserialize(deserializer)?;
+    if value.is_null() {
+        return Ok(None);
+    }
+    let port = value
+        .as_u64()
+        .and_then(|port| u16::try_from(port).ok())
+        .filter(|port| CAST_HTTP_PORTS.contains(port));
+    if port.is_none() {
+        warn!(%value, "Ignoring an invalid Chromecast port; using an OS-assigned port");
+    }
+    Ok(port)
 }
 
 /// Thumbnail side length for the browser Album pane.
@@ -405,6 +447,7 @@ impl Default for AppConfig {
             equalizer: crate::audio::equalizer::EqualizerSettings::default(),
             download_path: None,
             scan_local_devices: true,
+            cast_http_port: None,
         }
     }
 }
@@ -970,6 +1013,7 @@ fn preferences_page(
         on_scan_local_devices_changed,
         locale,
     ));
+    page.add(&chromecast_group(config, saves, locale));
     for group in browser_views_groups(config, saves, layout, callbacks, locale) {
         page.add(&group);
     }
@@ -1446,6 +1490,83 @@ fn devices_group(
         on_scan_local_devices_changed(active);
     });
     group.add(&row);
+    group
+}
+
+/// The port a Chromecast group's rows describe: the spin row's value when the
+/// fixed port is on, otherwise `None`.
+fn chosen_cast_http_port(fixed: bool, value: f64) -> Option<u16> {
+    if !fixed {
+        return None;
+    }
+    let lowest = f64::from(*CAST_HTTP_PORTS.start());
+    let highest = f64::from(*CAST_HTTP_PORTS.end());
+    // Clamped to the u16 range, so the cast can't truncate or wrap.
+    Some(value.round().clamp(lowest, highest) as u16)
+}
+
+/// The Chromecast group: an optional fixed port for the media server that
+/// Chromecast devices fetch audio from.
+fn chromecast_group(
+    config: &std::rc::Rc<std::cell::RefCell<AppConfig>>,
+    saves: &ConfigSaveQueue,
+    locale: &str,
+) -> adw::PreferencesGroup {
+    let group = adw::PreferencesGroup::builder()
+        .title(rust_i18n::t!("preferences.chromecast", locale = locale).as_ref())
+        .build();
+    let stored = config.borrow().cast_http_port();
+    let fixed = adw::SwitchRow::builder()
+        .title(rust_i18n::t!("preferences.cast_fixed_port_title", locale = locale).as_ref())
+        .subtitle(rust_i18n::t!("preferences.cast_fixed_port_subtitle", locale = locale).as_ref())
+        .active(stored.is_some())
+        .build();
+    let adjustment = gtk::Adjustment::new(
+        f64::from(stored.map_or(DEFAULT_CAST_HTTP_PORT, std::num::NonZeroU16::get)),
+        f64::from(*CAST_HTTP_PORTS.start()),
+        f64::from(*CAST_HTTP_PORTS.end()),
+        1.0,
+        10.0,
+        0.0,
+    );
+    let port = adw::SpinRow::builder()
+        .title(rust_i18n::t!("preferences.cast_port_title", locale = locale).as_ref())
+        .adjustment(&adjustment)
+        .numeric(true)
+        .build();
+    fixed
+        .bind_property("active", &port, "sensitive")
+        .sync_create()
+        .build();
+
+    let store = {
+        let (config, saves) = (config.clone(), saves.clone());
+        std::rc::Rc::new(move |fixed: bool, value: f64| {
+            let chosen = chosen_cast_http_port(fixed, value);
+            if config.borrow().cast_http_port != chosen {
+                config.borrow_mut().cast_http_port = chosen;
+                saves.schedule();
+            }
+        })
+    };
+    {
+        let (store, port) = (store.clone(), port.downgrade());
+        fixed.connect_active_notify(move |fixed| {
+            if let Some(port) = port.upgrade() {
+                store(fixed.is_active(), port.value());
+            }
+        });
+    }
+    {
+        let fixed = fixed.downgrade();
+        port.connect_value_notify(move |port| {
+            if let Some(fixed) = fixed.upgrade() {
+                store(fixed.is_active(), port.value());
+            }
+        });
+    }
+    group.add(&fixed);
+    group.add(&port);
     group
 }
 
@@ -2347,6 +2468,65 @@ mod tests {
             serde_json::from_value(serde_json::to_value(&off).expect("serialize config"))
                 .expect("deserialize config");
         assert!(!round_trip.scan_local_devices);
+    }
+
+    #[test]
+    fn cast_http_port_defaults_to_os_assigned_and_round_trips() {
+        let older = parse_config(r#"{"library_paths":["/music"]}"#)
+            .expect("deserialize config written before the Chromecast port");
+        assert_eq!(older.cast_http_port, None);
+        assert_eq!(older.cast_http_port(), None);
+        assert_eq!(AppConfig::default().cast_http_port(), None);
+        let null = parse_config(r#"{"cast_http_port":null}"#).expect("deserialize null port");
+        assert_eq!(null.cast_http_port, None);
+
+        let fixed = AppConfig {
+            cast_http_port: Some(8090),
+            ..AppConfig::default()
+        };
+        let round_trip = parse_config(&serde_json::to_string(&fixed).expect("serialize config"))
+            .expect("deserialize config");
+        assert_eq!(round_trip.cast_http_port(), std::num::NonZeroU16::new(8090));
+    }
+
+    #[test]
+    fn an_invalid_cast_http_port_reads_as_os_assigned_and_keeps_the_rest() {
+        for raw in [
+            "0",
+            "80",
+            "1023",
+            "65536",
+            "-1",
+            "8090.5",
+            r#""8090""#,
+            "true",
+            "[8090]",
+            "{}",
+        ] {
+            let config = parse_config(&format!(
+                r#"{{"scan_local_devices":false,"cast_http_port":{raw}}}"#
+            ))
+            .unwrap_or_else(|error| panic!("{raw}: the file must still load: {error}"));
+            assert_eq!(config.cast_http_port, None, "{raw}");
+            assert!(
+                !config.scan_local_devices,
+                "{raw}: the rest of the file applies"
+            );
+        }
+        for (raw, port) in [("1024", 1024), ("65535", 65535)] {
+            let config = parse_config(&format!(r#"{{"cast_http_port":{raw}}}"#))
+                .expect("deserialize a valid port");
+            assert_eq!(config.cast_http_port, Some(port));
+        }
+    }
+
+    #[test]
+    fn the_chromecast_rows_store_a_port_only_while_the_switch_is_on() {
+        assert_eq!(chosen_cast_http_port(false, 8090.0), None);
+        assert_eq!(chosen_cast_http_port(true, 8090.0), Some(8090));
+        assert_eq!(chosen_cast_http_port(true, 8090.4), Some(8090));
+        assert_eq!(chosen_cast_http_port(true, 10.0), Some(1024));
+        assert_eq!(chosen_cast_http_port(true, 1e9), Some(u16::MAX));
     }
 
     #[test]
