@@ -1538,7 +1538,19 @@ fn chromecast_group(
         .bind_property("active", &port, "sensitive")
         .sync_create()
         .build();
+    persist_cast_http_port_rows(&fixed, &port, config, saves);
+    group.add(&fixed);
+    group.add(&port);
+    group
+}
 
+/// Save the Chromecast rows' port to the config whenever either row changes.
+fn persist_cast_http_port_rows(
+    fixed: &adw::SwitchRow,
+    port: &adw::SpinRow,
+    config: &std::rc::Rc<std::cell::RefCell<AppConfig>>,
+    saves: &ConfigSaveQueue,
+) {
     let store = {
         let (config, saves) = (config.clone(), saves.clone());
         std::rc::Rc::new(move |fixed: bool, value: f64| {
@@ -1565,9 +1577,6 @@ fn chromecast_group(
             }
         });
     }
-    group.add(&fixed);
-    group.add(&port);
-    group
 }
 
 /// The Downloads group: where downloaded remote tracks are saved.

@@ -116,7 +116,7 @@ preferences:
   scan_local_devices_subtitle: "Lister et analyser les lecteurs et partages montés, comme les clés USB et les montages réseau, à la recherche de musique."
   chromecast: "Chromecast"
   cast_fixed_port_title: "Utiliser un port fixe"
-  cast_fixed_port_subtitle: "Les appareils Chromecast se connectent à ce port pour récupérer le son ; une seule règle de pare-feu suffit donc à les autoriser. S’applique la prochaine fois que vous choisissez un appareil Chromecast."
+  cast_fixed_port_subtitle: "Les appareils Chromecast se connectent à ce port pour récupérer le son ; une seule règle de pare-feu suffit donc à les autoriser. Pour appliquer une modification pendant la diffusion, passez à une autre sortie puis revenez."
   cast_port_title: "Port"
   download_folder: "Dossier de téléchargement"
   select_download_folder: "Sélectionner le dossier de téléchargement"

@@ -116,7 +116,7 @@ preferences:
   scan_local_devices_subtitle: "Elenca e analizza alla ricerca di musica le unità e le condivisioni montate, come unità USB e montaggi di rete."
   chromecast: "Chromecast"
   cast_fixed_port_title: "Usa una porta fissa"
-  cast_fixed_port_subtitle: "I dispositivi Chromecast si collegano a questa porta per ricevere l’audio, quindi basta una sola regola del firewall per consentirli. Si applica la prossima volta che scegli un dispositivo Chromecast."
+  cast_fixed_port_subtitle: "I dispositivi Chromecast si collegano a questa porta per ricevere l’audio, quindi basta una sola regola del firewall per consentirli. Per applicare una modifica durante la trasmissione, passa a un’altra uscita e poi torna indietro."
   cast_port_title: "Porta"
   download_folder: "Cartella dei download"
   select_download_folder: "Seleziona la cartella dei download"

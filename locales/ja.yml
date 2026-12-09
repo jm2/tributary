@@ -116,7 +116,7 @@ preferences:
   scan_local_devices_subtitle: "USBドライブやネットワークマウントなど、マウントされたドライブや共有を一覧表示し、音楽をスキャンします。"
   chromecast: "Chromecast"
   cast_fixed_port_title: "固定ポートを使用"
-  cast_fixed_port_subtitle: "Chromecastデバイスはこのポートに接続して音声を取得するため、ファイアウォールのルール1つで許可できます。次にChromecastデバイスを選択したときに適用されます。"
+  cast_fixed_port_subtitle: "Chromecastデバイスはこのポートに接続して音声を取得するため、ファイアウォールのルール1つで許可できます。キャスト中に変更を適用するには、別の出力に切り替えてから戻してください。"
   cast_port_title: "ポート"
   download_folder: "ダウンロードフォルダー"
   select_download_folder: "ダウンロードフォルダーを選択"

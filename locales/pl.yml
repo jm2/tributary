@@ -118,7 +118,7 @@ preferences:
   scan_local_devices_subtitle: "Wyświetlaj i skanuj w poszukiwaniu muzyki zamontowane dyski i udziały, takie jak dyski USB i zasoby sieciowe."
   chromecast: "Chromecast"
   cast_fixed_port_title: "Użyj stałego portu"
-  cast_fixed_port_subtitle: "Urządzenia Chromecast łączą się z tym portem, aby pobrać dźwięk, więc wystarczy jedna reguła zapory, by je dopuścić. Zmiana obowiązuje od następnego wyboru urządzenia Chromecast."
+  cast_fixed_port_subtitle: "Urządzenia Chromecast łączą się z tym portem, aby pobrać dźwięk, więc wystarczy jedna reguła zapory, by je dopuścić. Aby zastosować zmianę podczas przesyłania, przełącz na inne wyjście i z powrotem."
   cast_port_title: "Port"
   download_folder: "Folder pobranych plików"
   select_download_folder: "Wybierz folder pobranych plików"

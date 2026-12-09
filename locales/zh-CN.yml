@@ -116,7 +116,7 @@ preferences:
   scan_local_devices_subtitle: "列出并扫描已挂载的驱动器和共享（如 USB 驱动器和网络挂载）中的音乐。"
   chromecast: "Chromecast"
   cast_fixed_port_title: "使用固定端口"
-  cast_fixed_port_subtitle: "Chromecast 设备通过此端口连接以获取音频，因此只需一条防火墙规则即可放行。下次选择 Chromecast 设备时生效。"
+  cast_fixed_port_subtitle: "Chromecast 设备通过此端口连接以获取音频，因此只需一条防火墙规则即可放行。若要在投放时应用更改，请切换到其他输出后再切换回来。"
   cast_port_title: "端口"
   download_folder: "下载文件夹"
   select_download_folder: "选择下载文件夹"
