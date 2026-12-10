@@ -744,6 +744,20 @@ jobs:
       - name: Generate cargo-sources.json
         run: bash build-aux/flatpak/generate-cargo-sources.sh
 
+      # The image ships the GNOME runtimes in a read-only image layer. When
+      # Flathub has a newer SDK than the image, flatpak-builder updates it, and
+      # flatpak moves the old deployment aside with a directory rename that
+      # overlayfs refuses across layers ("Invalid cross-device link"), failing
+      # the build until the image is rebuilt. Copying the installation into the
+      # container's writable layer first lets the update succeed.
+      - name: Make the preinstalled Flatpak runtimes updatable
+        run: |
+          df -h /
+          cp -a /var/lib/flatpak /var/lib/flatpak.rw
+          rm -rf /var/lib/flatpak
+          mv /var/lib/flatpak.rw /var/lib/flatpak
+          df -h /
+
       - name: Build Flatpak bundle
         uses: flatpak/flatpak-github-actions/flatpak-builder@79327416609af08178ad73b352877e51450790b3 # v6.8
         with:
