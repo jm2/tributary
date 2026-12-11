@@ -516,7 +516,7 @@ fn expose_context_menu_accessibility(column_view: &gtk::ColumnView) {
 
 /// Shared closure type for one-shot context-menu popups. Returns whether a
 /// non-empty menu was opened; keyboard consumers decide propagation from it.
-type ContextMenuPopupFn = Rc<dyn Fn(&gtk::ColumnView, Option<gtk::gdk::Rectangle>) -> bool>;
+pub type ContextMenuPopupFn = Rc<dyn Fn(&gtk::ColumnView, Option<gtk::gdk::Rectangle>) -> bool>;
 
 /// Maximum natural height of a custom context-menu viewport before its
 /// vertical scrollbar takes over.
@@ -530,7 +530,7 @@ const CONTEXT_MENU_MAX_CONTENT_HEIGHT: i32 = 480;
 pub fn setup_context_menu(
     state: &WindowState,
     playlist_row_drop: Rc<RefCell<Option<PlaylistRowDropContext>>>,
-) {
+) -> ContextMenuPopupFn {
     setup_playlist_transfer(state, playlist_row_drop);
     let sm = state.sort_model.clone();
     let sidebar_store = state.sidebar_store.clone();
@@ -549,8 +549,9 @@ pub fn setup_context_menu(
         },
     );
     attach_pointer_context_menu(state, &popup_menu);
-    attach_keyboard_context_menu(state, popup_menu);
+    attach_keyboard_context_menu(state, Rc::clone(&popup_menu));
     expose_context_menu_accessibility(&state.column_view);
+    popup_menu
 }
 
 /// Immutable view of everything a one-shot context-menu popup renders against.

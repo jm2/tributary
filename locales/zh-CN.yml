@@ -20,6 +20,8 @@ header:
   output: "音频输出"
   add_output: "添加输出"
   main_menu: "主菜单"
+  sources: "数据源"
+  playback_options: "播放选项"
   playback_position: "播放位置"
   volume: "音量"
   jump_to_playing_menu: "跳转到正在播放的曲目(_J)"

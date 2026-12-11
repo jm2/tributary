@@ -17,6 +17,7 @@ Tributary provides a unified interface for managing and streaming music from mul
 |---------|--------|
 | GTK4 / libadwaita UI (Rhythmbox-style `GtkColumnView`) | ✅ |
 | Browser filtering (Genre → Artist → Album) and folder browsing | ✅ |
+| Layout that adapts to narrow windows | ✅ |
 | Album artwork in the browser (Small, Medium, or Large) | ✅ Optional, off by default |
 | Local library with FS `date_modified` scanning | ✅ |
 | Real-time filesystem watching (`notify`) | ✅ |
@@ -549,6 +550,7 @@ src/
     ├── window.rs           # Main window orchestration (GTK lifecycle + event wiring)
     ├── window_state.rs     # Shared WindowState struct
     ├── header_bar.rs       # Playback controls, now-playing, progress, volume
+    ├── narrow.rs           # Layout for narrow windows (bottom player bar, overlay sidebar)
     ├── equalizer_panel.rs  # Equalizer window
     ├── sidebar.rs          # Source list (local + remote + discovered + playlists)
     ├── browser.rs          # Search bar + Genre → Artist → Album filter panes
@@ -616,6 +618,10 @@ Drag selected tracks into a file manager window to copy their files there. Only 
 local library offer files: if the selection includes a server, radio, or removable-media track,
 the drag can still add to a playlist but hands no files to the file manager. Tributary offers a
 copy only, never a move, so the originals stay in your library.
+
+In a narrow window, the playback controls move to the bottom, the sidebar opens with the button in
+the header bar, and the browser shows one pane at a time above two-line track rows. With a
+touchscreen, one tap plays a track there, and a long press opens its menu.
 
 To show cover art in the Album pane, set **Album artwork** under Preferences → Browser Views to
 Small, Medium, or Large. Artwork comes from the tracks' embedded tags or, for server libraries,

@@ -20,6 +20,8 @@ header:
   output: "Audio Output"
   add_output: "Add output"
   main_menu: "Main Menu"
+  sources: "Sources"
+  playback_options: "Playback options"
   playback_position: "Playback position"
   volume: "Volume"
   jump_to_playing_menu: "_Jump to Playing Track"

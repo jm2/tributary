@@ -1988,7 +1988,19 @@ pub(crate) fn build_window(
     // The root-trust flow uses non-modal status feedback after a guarded
     // confirmation. Tributary previously had no window-level toast host.
     let toast_overlay = adw::ToastOverlay::new();
-    toast_overlay.set_child(Some(&content));
+    let narrow_layout = super::narrow::NarrowLayout::new(&super::narrow::Parts {
+        header: &hb,
+        content: &content,
+        main_paned: &main_paned,
+        right_paned: &right_paned,
+        sidebar: &sidebar_widget,
+        sidebar_selection: &sidebar_selection,
+        browser: &browser_widget,
+        column_view: &column_view,
+        app_config: &app_config,
+        active_source_key: &active_source_key,
+    });
+    toast_overlay.set_child(Some(narrow_layout.root()));
     // A settings file that could not be read was reset to defaults; say so,
     // and where the unreadable copy was kept, until the user dismisses it.
     for file in &set_aside_settings {
@@ -2544,7 +2556,9 @@ pub(crate) fn build_window(
     // library interactions, so they must survive audio construction failure.
     // Install them exactly once before `present()` can realize sidebar rows
     // and before the fallible player constructor can take its early return.
-    super::context_menu::setup_context_menu(&source_connection_state, playlist_row_drop);
+    let track_menu =
+        super::context_menu::setup_context_menu(&source_connection_state, playlist_row_drop);
+    narrow_layout.set_track_menu(track_menu);
 
     super::source_connect::setup_source_connect(&source_connection_state);
     setup_source_lifecycle_reducer(

@@ -20,6 +20,8 @@ header:
   output: "オーディオ出力"
   add_output: "出力を追加"
   main_menu: "メインメニュー"
+  sources: "ソース"
+  playback_options: "再生オプション"
   playback_position: "再生位置"
   volume: "音量"
   jump_to_playing_menu: "再生中の曲へ移動(_J)"

@@ -20,6 +20,8 @@ header:
   output: "Audio-uitvoer"
   add_output: "Uitvoer toevoegen"
   main_menu: "Hoofdmenu"
+  sources: "Bronnen"
+  playback_options: "Afspeelopties"
   playback_position: "Afspeelpositie"
   volume: "Volume"
   jump_to_playing_menu: "_Ga naar het huidige nummer"

@@ -20,6 +20,8 @@ header:
   output: "Sortie audio"
   add_output: "Ajouter une sortie"
   main_menu: "Menu principal"
+  sources: "Sources"
+  playback_options: "Options de lecture"
   playback_position: "Position de lecture"
   volume: "Volume"
   jump_to_playing_menu: "Aller à la piste en _cours"

@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   devices make to Tributary to fetch audio, so a firewall needs only one rule to allow them. By
   default Tributary still picks a free port each time. If the fixed port is in use, Tributary falls
   back to a free one. (#483)
+- **Layout for narrow windows** — When the window is narrow, the playback controls move to a bar at
+  the bottom, then the sidebar slides in over the track list, and in the narrowest windows the
+  browser shows one pane at a time and each track takes two lines. With a touchscreen, one tap
+  plays a track there, and a long press opens its menu.
 
 ### Changed
 

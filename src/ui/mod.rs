@@ -18,6 +18,7 @@ mod l10n;
 pub mod lastfm_settings;
 mod library_commands;
 mod local_row_batch;
+pub mod narrow;
 pub mod objects;
 pub mod open_files;
 pub mod output_dialogs;

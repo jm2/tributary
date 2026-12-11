@@ -22,6 +22,8 @@ header:
   output: "Аудиовыход"
   add_output: "Добавить выход"
   main_menu: "Главное меню"
+  sources: "Источники"
+  playback_options: "Параметры воспроизведения"
   playback_position: "Позиция воспроизведения"
   volume: "Громкость"
   jump_to_playing_menu: "_Перейти к текущей композиции"

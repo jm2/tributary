@@ -20,6 +20,8 @@ header:
   output: "오디오 출력"
   add_output: "출력 추가"
   main_menu: "메인 메뉴"
+  sources: "소스"
+  playback_options: "재생 옵션"
   playback_position: "재생 위치"
   volume: "음량"
   jump_to_playing_menu: "재생 중인 트랙으로 이동(_J)"
