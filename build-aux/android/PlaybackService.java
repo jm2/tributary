@@ -10,6 +10,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.ServiceInfo;
+import android.graphics.drawable.Icon;
 import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
@@ -44,6 +45,9 @@ public final class PlaybackService extends Service {
     private static final int ACTION_STOP = 4;
     private static final int ACTION_SEEK = 5;
 
+    /** The action a notification button starts this service with. */
+    private static final String EXTRA_ACTION = "io.github.jm2.tributary.ACTION";
+
     private static native void onAction(int action, long positionMs);
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
@@ -68,7 +72,7 @@ public final class PlaybackService extends Service {
 
     private final BroadcastReceiver headphonesUnplugged = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
-            onAction(ACTION_PAUSE, 0);
+            userAction(ACTION_PAUSE, 0);
         }
     };
 
@@ -105,12 +109,12 @@ public final class PlaybackService extends Service {
         wakeLock.setReferenceCounted(false);
         session = new MediaSession(this, "Tributary");
         session.setCallback(new MediaSession.Callback() {
-            @Override public void onPlay() { onAction(ACTION_PLAY, 0); }
-            @Override public void onPause() { onAction(ACTION_PAUSE, 0); }
-            @Override public void onSkipToNext() { onAction(ACTION_NEXT, 0); }
-            @Override public void onSkipToPrevious() { onAction(ACTION_PREVIOUS, 0); }
-            @Override public void onStop() { onAction(ACTION_STOP, 0); }
-            @Override public void onSeekTo(long position) { onAction(ACTION_SEEK, position); }
+            @Override public void onPlay() { userAction(ACTION_PLAY, 0); }
+            @Override public void onPause() { userAction(ACTION_PAUSE, 0); }
+            @Override public void onSkipToNext() { userAction(ACTION_NEXT, 0); }
+            @Override public void onSkipToPrevious() { userAction(ACTION_PREVIOUS, 0); }
+            @Override public void onStop() { userAction(ACTION_STOP, 0); }
+            @Override public void onSeekTo(long position) { userAction(ACTION_SEEK, position); }
         });
         audio = getSystemService(AudioManager.class);
         focus = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
@@ -125,10 +129,26 @@ public final class PlaybackService extends Service {
         starting = false;
     }
 
+    /**
+     * The user's own pause or stop, or unplugged headphones: then nothing plays
+     * again by itself once a call or another app's sound has ended.
+     */
+    private void userAction(int action, long position) {
+        if (action == ACTION_PAUSE || action == ACTION_STOP) {
+            interrupted = false;
+            if (state != PLAYING) {
+                // Already paused for the interruption, so refresh() won't run.
+                audio.abandonAudioFocusRequest(focus);
+            }
+        }
+        onAction(action, position);
+    }
+
     /** Android lowers the volume by itself for sounds that music may play under. */
     private void onFocusChange(int change) {
         if (change == AudioManager.AUDIOFOCUS_GAIN) {
             if (interrupted) {
+                interrupted = false;
                 onAction(ACTION_PLAY, 0);
             }
         } else if (change != AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
@@ -142,6 +162,9 @@ public final class PlaybackService extends Service {
         // Required after startForegroundService(), even if playback has ended
         // again by now; refresh() stops the service in that case.
         startForeground(NOTIFICATION, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+        if (intent != null && intent.hasExtra(EXTRA_ACTION)) {
+            userAction(intent.getIntExtra(EXTRA_ACTION, ACTION_PAUSE), 0);
+        }
         refresh();
         Log.i(TAG, "PlaybackService started");
         return START_NOT_STICKY;
@@ -164,6 +187,8 @@ public final class PlaybackService extends Service {
         }
         wasPlaying = playing;
         if (state == STOPPED) {
+            // An update that comes before onDestroy() starts a new service.
+            running = null;
             stopForeground(STOP_FOREGROUND_REMOVE);
             stopSelf();
             return;
@@ -193,20 +218,39 @@ public final class PlaybackService extends Service {
         // The launcher's own intent: it brings the running window forward
         // instead of starting a second, blank one.
         Intent open = getPackageManager().getLaunchIntentForPackage(getPackageName());
+        boolean playing = state == PLAYING;
+        // Android 13 and newer make the buttons from the session, and Android 12
+        // from these.
         return new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(android.R.drawable.ic_media_play)
                 .setContentTitle(title)
                 .setContentText(artist)
                 .setContentIntent(PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE))
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
-                .setOngoing(state == PLAYING)
-                .setStyle(new Notification.MediaStyle().setMediaSession(session.getSessionToken()))
+                .setOngoing(playing)
+                .addAction(button(android.R.drawable.ic_media_previous, "Previous", ACTION_PREVIOUS))
+                .addAction(playing
+                        ? button(android.R.drawable.ic_media_pause, "Pause", ACTION_PAUSE)
+                        : button(android.R.drawable.ic_media_play, "Play", ACTION_PLAY))
+                .addAction(button(android.R.drawable.ic_media_next, "Next", ACTION_NEXT))
+                .setStyle(new Notification.MediaStyle()
+                        .setMediaSession(session.getSessionToken())
+                        .setShowActionsInCompactView(0, 1, 2))
                 .build();
+    }
+
+    private Notification.Action button(int icon, String label, int action) {
+        Intent intent = new Intent(this, PlaybackService.class).putExtra(EXTRA_ACTION, action);
+        PendingIntent start = PendingIntent.getService(this, action, intent,
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        return new Notification.Action.Builder(Icon.createWithResource(this, icon), label, start).build();
     }
 
     @Override
     public void onDestroy() {
-        running = null;
+        if (running == this) {
+            running = null;
+        }
         unregisterReceiver(headphonesUnplugged);
         audio.abandonAudioFocusRequest(focus);
         wakeLock.release();
