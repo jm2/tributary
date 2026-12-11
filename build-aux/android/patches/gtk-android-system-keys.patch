@@ -1,0 +1,17 @@
+gdk/android: leave system keys to Android
+
+The surface took every key, so the volume buttons and media keys did nothing
+while a GTK window was in front.
+
+--- a/gdk/android/glue/java/org/gtk/android/ToplevelActivity.java
++++ b/gdk/android/glue/java/org/gtk/android/ToplevelActivity.java
+@@ -254,7 +254,8 @@
+ 				 * activity. Early exit in such cases, to ensure to have this handled
+ 				 * via the onBackPressed callback instead.
+ 				 */
+-				if (event.getKeyCode() == KeyEvent.KEYCODE_BACK)
++				// Volume and media keys, among others, are Android's to handle.
++				if (event.isSystem() && event.getKeyCode() != KeyEvent.KEYCODE_MENU)
+ 					return false;
+ 				GlibContext.runOnMain(() -> notifyKeyEvent(event));
+ 				return true;
