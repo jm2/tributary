@@ -10,6 +10,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tomllib
 from configparser import ConfigParser
 from pathlib import Path
 
@@ -67,7 +68,8 @@ shutil.copy(repo / "LICENSE", licenses / "common/GPL-3.0.txt")
 
 notices = (packaging / "THIRD-PARTY-NOTICES.header.txt").read_text()
 notices = notices.replace("@PACKAGER@", "Tributary's Android build")
-notices = notices.replace("@RECIPES@", "https://github.com/jm2/tributary/tree/main/build-aux/android")
+commit = subprocess.check_output(["git", "-c", "safe.directory=*", "-C", repo, "rev-parse", "HEAD"], text=True).strip()
+notices = notices.replace("@RECIPES@", f"https://github.com/jm2/tributary/tree/{commit}/build-aux/android")
 
 
 def add(name, source, folder):
@@ -83,9 +85,10 @@ def add(name, source, folder):
     notices += f"\n{name}\n  Source: {source}\n  License files: {listed}\n"
 
 
-# Components bring wrap files for their own dependencies.
+# Components bring wrap files for their own dependencies. Meson uses the top
+# level's first, so read those last.
 wraps = {}
-for file in (tree / "subprojects").rglob("*.wrap"):
+for file in sorted((tree / "subprojects").rglob("*.wrap"), key=lambda file: -len(file.parts)):
     wrap = ConfigParser(interpolation=None)
     wrap.read(file)
     if wrap.has_section("wrap-file"):
@@ -106,14 +109,49 @@ for folder in sorted((build / "subprojects").iterdir()):
         origin = f"{url}, commit " + subprocess.check_output([*git, "rev-parse", "HEAD"], text=True).strip()
     add(folder.name, origin, source)
 
-add("adwaita-icon-theme", "https://gitlab.gnome.org/GNOME/adwaita-icon-theme",
-    Path("/usr/share/licenses/adwaita-icon-theme"))
+# The icons come from the build machine's Fedora package.
+if not shutil.which("rpm"):
+    sys.exit("notices.py reads adwaita-icon-theme's version from rpm: build on Fedora, as android.yml does")
+icons = subprocess.check_output(["rpm", "-q", "--qf", "%{VERSION} %{VERSION}-%{RELEASE}", "adwaita-icon-theme"], text=True)
+icons, package = icons.split()
+add("adwaita-icon-theme", f"https://gitlab.gnome.org/GNOME/adwaita-icon-theme, version {icons}"
+    f" (Fedora package adwaita-icon-theme-{package})", Path("/usr/share/licenses/adwaita-icon-theme"))
+
+# What Gradle adds: Pixiewood's dependencies (`generate` has just rewritten its
+# build.gradle; build.sh appends ours after this script) and ours.
+pixiewood = tree / ".pixiewood/android"
+ours = (repo / "build-aux/android/build.gradle").read_text()
+declared = sorted(re.findall(r"^\s*implementation\s+(.+?)\s*$",
+                             (pixiewood / "app/build.gradle").read_text() + ours, re.M))
+kotlin = re.search(r"'org\.jetbrains\.kotlin:kotlin-stdlib:([^']+)'", ours)[1]
+expected = sorted([f"'org.jetbrains.kotlin:kotlin-stdlib:{kotlin}'",
+                   "files('libs/rustls-platform-verifier.aar')", "libs.androidx.annotation"])
+if declared != expected:
+    sys.exit(f"Java libraries: expected {expected}, found {declared}; list them in notices.py")
+catalog = tomllib.loads((pixiewood / "gradle/libs.versions.toml").read_text())
+if catalog["libraries"]["androidx-annotation"] != {
+        "group": "androidx.annotation", "name": "annotation", "version": {"ref": "annotation"}}:
+    sys.exit("Pixiewood's libs.androidx.annotation changed; update notices.py")
+annotation = catalog["versions"]["annotation"]
+# kotlin-stdlib's Gradle module metadata (its .module file) asks for this at
+# run time. Check it there when moving Kotlin.
+jetbrains = {"2.1.0": "13.0"}.get(kotlin) or sys.exit(
+    f"Which org.jetbrains:annotations does kotlin-stdlib {kotlin} need? Add it to notices.py")
+lock = tomllib.loads((repo / "Cargo.lock").read_text())
+verifier = next(package["version"] for package in lock["package"]
+                if package["name"] == "rustls-platform-verifier-android")
+
 apache = next(licenses.glob("openssl-*/LICENSE.txt"))
 shutil.copy(apache, licenses / "common/Apache-2.0.txt")
-for name, source in (
-    ("rustls-platform-verifier (Android part)", "https://github.com/rustls/rustls-platform-verifier"),
-    ("Kotlin standard library", "https://github.com/JetBrains/kotlin"),
-    ("AndroidX Annotation", "https://android.googlesource.com/platform/frameworks/support"),
+for name, source, maven in (
+    ("rustls-platform-verifier (Android part)", "https://github.com/rustls/rustls-platform-verifier",
+     f"org.rustls:rustls-platform-verifier:{verifier}"),
+    ("Kotlin standard library", "https://github.com/JetBrains/kotlin",
+     f"org.jetbrains.kotlin:kotlin-stdlib:{kotlin}"),
+    ("JetBrains annotations", "https://github.com/JetBrains/intellij-community",
+     f"org.jetbrains:annotations:{jetbrains}"),
+    ("AndroidX Annotation", "https://android.googlesource.com/platform/frameworks/support",
+     f"androidx.annotation:annotation:{annotation}"),
 ):
-    notices += f"\n{name}\n  Source: {source}\n  License files: licenses/common/Apache-2.0.txt\n"
+    notices += f"\n{name}\n  Source: {source}, Maven package {maven}\n  License files: licenses/common/Apache-2.0.txt\n"
 (assets / "THIRD-PARTY-NOTICES.txt").write_text(notices)

@@ -7,7 +7,10 @@ on Google Play. The README covers installing and using it; this page is for main
 ## How it's built
 
 `build-aux/android/build.sh arm64` (or `x64`) writes `dist/tributary-android-arm64-unsigned.apk`.
-It needs the packages and the Android SDK that `.github/workflows/android.yml` installs.
+It needs the packages and the Android SDK that `.github/workflows/android.yml` installs. Later
+builds reuse the tree in `target/android/arm64`, but the script stops if that tree was prepared
+from another Pixiewood commit, NDK, `pixiewood.xml`, `gst-options.py`, `subprojects/` or
+`patches/`; delete it then.
 
 There are no prebuilt GTK libraries for Android, so the script builds GLib, GTK, libadwaita and
 GStreamer from source with [Pixiewood](https://github.com/sp1ritCS/gtk-android-builder), then
@@ -19,7 +22,7 @@ Tributary as a shared library that GTK's Android runtime loads.
 | `gst-options.py` | the GStreamer plugins to build |
 | `notices.py` | checks the plugins and libraries, and writes the license notices |
 | `patches/` | fixes to GTK and GStreamer that their pinned versions don't have |
-| `AndroidManifest.xml`, `PlaybackService.java`, `build.gradle` | added to the project that Pixiewood generates |
+| `AndroidManifest.xml`, `data_extraction_rules.xml`, `PlaybackService.java`, `build.gradle` | added to the project that Pixiewood generates |
 
 The code for Android is in `src/android.rs` and `src/android/`.
 
@@ -130,5 +133,6 @@ with any other certificate. Release APKs also carry a build-provenance attestati
   Swiping it away quits.
 - **Formats.** Android's own decoders play MP3 and AAC. ALAC and WMA don't play, because FFmpeg
   isn't included.
-- **Backups.** Android's cloud backup is off. The library refers to files that aren't part of it.
+- **Backups.** Neither Android's cloud backup nor a transfer to a new device takes Tributary's
+  data. The library refers to files that aren't part of it.
 - **"Open with"** doesn't offer Tributary yet.

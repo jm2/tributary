@@ -6,8 +6,8 @@
 # writes dist/tributary-android-<type>-unsigned.apk. It needs the Fedora
 # packages listed in .github/workflows/android.yml, Rust with the matching
 # *-linux-android target, and an Android SDK in $ANDROID_HOME with the NDK below.
-# The build tree is target/android/<type>. Delete it after changing
-# pixiewood.xml or subprojects/: Meson ignores new options in an existing tree.
+# The build tree is target/android/<type>. The script stops rather than reuse
+# one that was prepared from other pins or patches.
 set -euo pipefail
 
 NDK_VERSION=30.0.16248370
@@ -28,6 +28,22 @@ export ANDROID_NDK=$ANDROID_HOME/ndk/$NDK_VERSION
 grep -A1 '"rustls-platform-verifier-android"' "$repo/Cargo.lock" | grep -qF "\"$VERIFIER_VERSION\"" \
   || { echo "Cargo.lock's rustls-platform-verifier-android isn't $VERIFIER_VERSION" >&2; exit 1; }
 version=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$repo/Cargo.toml" | head -1)
+
+# Meson ignores new options in an existing tree, the patches go in only when
+# it's prepared, and Pixiewood is fetched once. So an existing tree is used only
+# with the inputs that it was prepared from.
+inputs=$(cd "$src" && {
+  echo "$NDK_VERSION $PIXIEWOOD_COMMIT"
+  find gst-options.py patches pixiewood.xml subprojects -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum
+} | sha256sum)
+inputs=${inputs%% *}
+stamp=$work/prepared-from.sha256
+if [ -e "$work" ] && [ "$(cat "$stamp" 2>/dev/null)" != "$inputs" ]; then
+  echo "target/android/$1 was prepared from another Pixiewood commit, NDK, pixiewood.xml," \
+    "gst-options.py, subprojects/ or patches/, or its preparation failed." \
+    "Delete target/android/$1 and build again." >&2
+  exit 1
+fi
 
 mkdir -p "$work/app" "$repo/dist"
 cd "$work"
@@ -56,6 +72,7 @@ if [ ! -e ".pixiewood/bin-$cpu/build.ninja" ]; then
     project=${patch#patches/}
     git -C "subprojects/${project%%-*}" apply "$work/$patch"
   done
+  echo "$inputs" > "$stamp"
 fi
 "$pixiewood" -v generate
 "$pixiewood" -v build --skip-gradle
@@ -68,6 +85,7 @@ rm -rf "$libraries/gstreamer-1.0" "$libraries/gio"
 
 cd .pixiewood/android
 install -D "$src/AndroidManifest.xml" app/src/release/AndroidManifest.xml
+install -D "$src/data_extraction_rules.xml" app/src/main/res/xml/data_extraction_rules.xml
 install -D -t app/src/main/java/io/github/jm2/tributary "$src/PlaybackService.java"
 install -D "$repo/data/icons/hicolor/512x512/apps/io.github.jm2.tributary.png" app/src/main/res/drawable-nodpi/tributary.png
 # GTK has only about 150 icons built in. Android draws its own pointers.

@@ -132,7 +132,8 @@ after the release.
 A bundled executable or library that no installed package owns fails the bundle, and the
 release-contents gate rejects a bundle without the notices, the GNU texts, or the source offer.
 The APKs carry the same notices under `assets/`, with the source address and commit or version of
-each library built into them.
+each library built into them, and of the Java libraries that Gradle adds. `notices.py` fails the
+build when Gradle would add a Java library that it doesn't list.
 
 Some MSYS2 packages ship no license file at all (for example libvorbis, libtheora, and libvpx);
 their entries say so and point to the exact source package, which contains the upstream license.
