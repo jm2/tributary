@@ -66,3 +66,12 @@ pub fn picked_path(file: &gtk::gio::File) -> Option<std::path::PathBuf> {
     #[cfg(not(target_os = "android"))]
     gtk::prelude::FileExt::path(file)
 }
+
+/// The path of a file picked in a dialog. On Android it may be only a name, and
+/// the file opens only through `file`.
+pub fn picked_file_name(file: &gtk::gio::File) -> Option<std::path::PathBuf> {
+    #[cfg(target_os = "android")]
+    return crate::android::storage::file_name(file);
+    #[cfg(not(target_os = "android"))]
+    gtk::prelude::FileExt::path(file)
+}

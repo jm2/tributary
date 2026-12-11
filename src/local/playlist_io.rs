@@ -48,6 +48,7 @@ pub struct ImportedTrack {
 /// target so the link survives. On Unix an existing file keeps its permission
 /// bits and a new file gets the usual `0666` less the umask, so other readers
 /// of the directory can open it.
+#[cfg_attr(target_os = "android", allow(dead_code))]
 pub fn export_xspf(tracks: &[track::Model], path: &Path) -> anyhow::Result<()> {
     // Validate and render the whole document before touching the destination.
     let document = serialize_xspf(tracks)?;
@@ -96,7 +97,7 @@ pub fn export_xspf(tracks: &[track::Model], path: &Path) -> anyhow::Result<()> {
 }
 
 /// Serialize a valid XSPF v1 document before the atomic filesystem update.
-fn serialize_xspf(tracks: &[track::Model]) -> anyhow::Result<Vec<u8>> {
+pub fn serialize_xspf(tracks: &[track::Model]) -> anyhow::Result<Vec<u8>> {
     let mut document = Vec::new();
 
     writeln!(document, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>")?;
@@ -176,10 +177,15 @@ fn serialize_xspf(tracks: &[track::Model]) -> anyhow::Result<Vec<u8>> {
 /// is skipped and counted: the library refuses such names, so that location
 /// can never identify a library track, and a lossy rendering of it could
 /// match the wrong one.
+#[cfg_attr(target_os = "android", allow(dead_code))]
 pub fn import_xspf(path: &Path) -> anyhow::Result<XspfImport> {
+    read_xspf(fs::File::open(path)?, path)
+}
+
+/// [`import_xspf`] for a file that's already open. `path` is only a name here.
+pub fn read_xspf(file: impl Read, path: &Path) -> anyhow::Result<XspfImport> {
     let mut bytes = Vec::new();
-    fs::File::open(path)?
-        .take(MAX_XSPF_IMPORT_BYTES + 1)
+    file.take(MAX_XSPF_IMPORT_BYTES + 1)
         .read_to_end(&mut bytes)?;
     if bytes.len() as u64 > MAX_XSPF_IMPORT_BYTES {
         bail!(

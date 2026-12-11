@@ -856,7 +856,7 @@ fn handle_import_playlist(
                     return;
                 }
             };
-            let Some(path) = crate::paths::picked_path(&file) else {
+            let Some(path) = crate::paths::picked_file_name(&file) else {
                 show_playlist_alert(
                     &win,
                     rust_i18n::t!("playlist_io.import_local_path_heading").as_ref(),
@@ -892,6 +892,9 @@ fn handle_import_playlist(
             rt.spawn(async move {
                 let outcome: Result<_, String> = async {
                     let imported = tokio::task::spawn_blocking(move || {
+                        #[cfg(target_os = "android")]
+                        return crate::android::storage::import_xspf(&file, &path_clone);
+                        #[cfg(not(target_os = "android"))]
                         crate::local::playlist_io::import_xspf(&path_clone)
                     })
                     .await
@@ -1059,7 +1062,7 @@ fn handle_export_playlist(
                     return;
                 }
             };
-            let Some(path) = crate::paths::picked_path(&file) else {
+            let Some(path) = crate::paths::picked_file_name(&file) else {
                 show_playlist_alert(
                     &win,
                     rust_i18n::t!("playlist_io.export_local_path_heading").as_ref(),
@@ -1126,6 +1129,9 @@ fn handle_export_playlist(
 
                     let export_path = path.clone();
                     tokio::task::spawn_blocking(move || {
+                        #[cfg(target_os = "android")]
+                        return crate::android::storage::export_xspf(&tracks, &file);
+                        #[cfg(not(target_os = "android"))]
                         crate::local::playlist_io::export_xspf(&tracks, &export_path)
                     })
                     .await

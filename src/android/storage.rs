@@ -12,6 +12,9 @@ use jni::objects::{JObject, JValue};
 use jni::{jni_sig, jni_str, sys, Env};
 use tokio::sync::Semaphore;
 
+use crate::db::entities::track;
+use crate::local::playlist_io::{self, XspfImport};
+
 /// Android 13 split the permission for audio off from this one, which the
 /// manifest asks for on older versions only.
 const OLD_PERMISSION: &str = "android.permission.READ_EXTERNAL_STORAGE";
@@ -67,6 +70,28 @@ pub fn local_path(file: &gio::File) -> Option<PathBuf> {
     } else {
         volume.join(path)
     })
+}
+
+/// Its path, or only its name when another app provides it.
+pub fn file_name(file: &gio::File) -> Option<PathBuf> {
+    local_path(file).or_else(|| {
+        let name = gio::FILE_ATTRIBUTE_STANDARD_DISPLAY_NAME;
+        let info = file.query_info(name, gio::FileQueryInfoFlags::NONE, gio::Cancellable::NONE);
+        Some(info.ok()?.display_name().into())
+    })
+}
+
+/// Permission to read audio by path doesn't cover playlists, so these go
+/// through the file that the user picked.
+pub fn import_xspf(file: &gio::File, name: &Path) -> anyhow::Result<XspfImport> {
+    playlist_io::read_xspf(file.read(gio::Cancellable::NONE)?.into_read(), name)
+}
+
+pub fn export_xspf(tracks: &[track::Model], file: &gio::File) -> anyhow::Result<()> {
+    let document = playlist_io::serialize_xspf(tracks)?;
+    let flags = gio::FileCreateFlags::NONE;
+    file.replace_contents(&document, None, false, flags, gio::Cancellable::NONE)?;
+    Ok(())
 }
 
 /// Where the file that identifies the library folder `root` belongs. Android
