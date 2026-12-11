@@ -123,6 +123,8 @@ preferences:
   download_folder: "Carpeta de descargas"
   select_download_folder: "Seleccionar carpeta de descargas"
   library_restart_hint: "Reinicie Tributary para aplicar los cambios en las carpetas de música."
+  folder_without_path_heading: "No se puede usar esta carpeta"
+  folder_without_path_body: "Elige una carpeta guardada en este dispositivo. No se pueden usar carpetas que proporcione otra aplicación o una ubicación de red."
   reauthorize_folder: "Volver a autorizar…"
   select_reauthorization_folder: "Seleccionar la misma carpeta de la biblioteca"
   reauthorization_confirmation_heading: "Confirmar la nueva autorización de la biblioteca"

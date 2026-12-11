@@ -123,6 +123,8 @@ preferences:
   download_folder: "Pasta de downloads"
   select_download_folder: "Selecionar pasta de downloads"
   library_restart_hint: "Reinicie o Tributary para aplicar as alterações nas pastas de música."
+  folder_without_path_heading: "Não é possível usar esta pasta"
+  folder_without_path_body: "Escolha uma pasta armazenada neste dispositivo. Pastas fornecidas por outro aplicativo ou por um local de rede não podem ser usadas."
   reauthorize_folder: "Reautorizar…"
   select_reauthorization_folder: "Selecionar a mesma pasta da biblioteca"
   reauthorization_confirmation_heading: "Confirmar reautorização da biblioteca"

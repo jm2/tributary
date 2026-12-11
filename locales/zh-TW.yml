@@ -123,6 +123,8 @@ preferences:
   download_folder: "下載資料夾"
   select_download_folder: "選擇下載資料夾"
   library_restart_hint: "重新啟動 Tributary 以套用音樂資料夾變更。"
+  folder_without_path_heading: "無法使用此資料夾"
+  folder_without_path_body: "請選擇儲存在此裝置上的資料夾。無法使用由其他應用程式或網路位置提供的資料夾。"
   reauthorize_folder: "重新授權…"
   select_reauthorization_folder: "選擇相同的音樂庫資料夾"
   reauthorization_confirmation_heading: "確認音樂庫重新授權"

@@ -125,6 +125,8 @@ preferences:
   download_folder: "Folder pobranych plików"
   select_download_folder: "Wybierz folder pobranych plików"
   library_restart_hint: "Uruchom ponownie Tributary, aby zastosować zmiany folderów muzycznych."
+  folder_without_path_heading: "Nie można użyć tego folderu"
+  folder_without_path_body: "Wybierz folder zapisany na tym urządzeniu. Nie można używać folderów udostępnianych przez inną aplikację ani lokalizację sieciową."
   reauthorize_folder: "Autoryzuj ponownie…"
   select_reauthorization_folder: "Wybierz ten sam folder biblioteki"
   reauthorization_confirmation_heading: "Potwierdź ponowną autoryzację biblioteki"

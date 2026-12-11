@@ -125,6 +125,8 @@ preferences:
   download_folder: "Папка для загрузок"
   select_download_folder: "Выбрать папку для загрузок"
   library_restart_hint: "Перезапустите Tributary, чтобы применить изменения папок с музыкой."
+  folder_without_path_heading: "Невозможно использовать эту папку"
+  folder_without_path_body: "Выберите папку, хранящуюся на этом устройстве. Папки, предоставляемые другим приложением или сетевым расположением, использовать нельзя."
   reauthorize_folder: "Повторно авторизовать…"
   select_reauthorization_folder: "Выбрать ту же папку медиатеки"
   reauthorization_confirmation_heading: "Подтвердить повторную авторизацию медиатеки"

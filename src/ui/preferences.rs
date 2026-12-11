@@ -1184,7 +1184,11 @@ fn choose_library_folder(
         Some(parent),
         None::<&gtk::gio::Cancellable>,
         move |result| {
-            let Some(path) = result.ok().as_ref().and_then(crate::paths::picked_path) else {
+            let Ok(folder) = result else {
+                return;
+            };
+            let Some(path) = crate::paths::picked_path(&folder) else {
+                present_folder_without_path(&parent_for_result);
                 return;
             };
             let Some(path) = path.to_str() else {
@@ -1614,12 +1618,16 @@ fn downloads_group(
                 .modal(true)
                 .build();
             let (config, saves, row) = (config.clone(), saves.clone(), row.clone());
+            let parent_for_dialog = parent.clone();
             dialog.select_folder(
                 Some(&parent),
                 None::<&gtk::gio::Cancellable>,
                 move |result| {
-                    let Some(path) = result.ok().as_ref().and_then(crate::paths::picked_path)
-                    else {
+                    let Ok(folder) = result else {
+                        return;
+                    };
+                    let Some(path) = crate::paths::picked_path(&folder) else {
+                        present_folder_without_path(&parent_for_dialog);
                         return;
                     };
                     let Some(path) = path.to_str() else {
@@ -2089,6 +2097,17 @@ fn remove_library_folder(
     group.set_description(Some(
         rust_i18n::t!("preferences.library_restart_hint").as_ref(),
     ));
+}
+
+/// Tell the user that the folder they chose has no path, such as one another
+/// app or a network location provides, so it can't be used.
+fn present_folder_without_path(parent: &adw::ApplicationWindow) {
+    let alert = adw::AlertDialog::builder()
+        .heading(rust_i18n::t!("preferences.folder_without_path_heading").as_ref())
+        .body(rust_i18n::t!("preferences.folder_without_path_body").as_ref())
+        .build();
+    alert.add_response("ok", rust_i18n::t!("dialogs.ok").as_ref());
+    alert.present(Some(parent));
 }
 
 fn present_reauthorization_error(

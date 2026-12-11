@@ -123,6 +123,8 @@ preferences:
   download_folder: "다운로드 폴더"
   select_download_folder: "다운로드 폴더 선택"
   library_restart_hint: "음악 폴더 변경 사항을 적용하려면 Tributary를 다시 시작하세요."
+  folder_without_path_heading: "이 폴더를 사용할 수 없음"
+  folder_without_path_body: "이 기기에 저장된 폴더를 선택하세요. 다른 앱이나 네트워크 위치에서 제공하는 폴더는 사용할 수 없습니다."
   reauthorize_folder: "다시 승인…"
   select_reauthorization_folder: "동일한 라이브러리 폴더 선택"
   reauthorization_confirmation_heading: "라이브러리 재승인 확인"

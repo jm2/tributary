@@ -123,6 +123,8 @@ preferences:
   download_folder: "Download-Ordner"
   select_download_folder: "Download-Ordner auswählen"
   library_restart_hint: "Starten Sie Tributary neu, um Änderungen an den Musikordnern zu übernehmen."
+  folder_without_path_heading: "Dieser Ordner kann nicht verwendet werden"
+  folder_without_path_body: "Wählen Sie einen Ordner, der auf diesem Gerät gespeichert ist. Ordner, die eine andere App oder ein Netzwerkspeicherort bereitstellt, können nicht verwendet werden."
   reauthorize_folder: "Erneut autorisieren…"
   select_reauthorization_folder: "Denselben Musikbibliotheksordner auswählen"
   reauthorization_confirmation_heading: "Erneute Autorisierung der Musikbibliothek bestätigen"

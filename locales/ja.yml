@@ -123,6 +123,8 @@ preferences:
   download_folder: "ダウンロードフォルダー"
   select_download_folder: "ダウンロードフォルダーを選択"
   library_restart_hint: "音楽フォルダーの変更を適用するには、Tributary を再起動してください。"
+  folder_without_path_heading: "このフォルダーは使用できません"
+  folder_without_path_body: "このデバイスに保存されているフォルダーを選択してください。別のアプリやネットワーク上の場所が提供するフォルダーは使用できません。"
   reauthorize_folder: "再承認…"
   select_reauthorization_folder: "同じライブラリフォルダーを選択"
   reauthorization_confirmation_heading: "ライブラリの再承認を確認"

@@ -28,6 +28,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Maintenance** — Routine dependency updates, including file watching, mDNS discovery and TLS.
 
+### Fixed
+
+- **Folders without a path** — Choosing a library or download folder that has no local path, such
+  as one a network location provides, now says why it can't be used instead of doing nothing.
+
 ## [0.7.6] — 2026-12-07
 
 A security release.

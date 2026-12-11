@@ -456,7 +456,7 @@ fn present_profile_chooser(
                     return;
                 }
             };
-            let Some(folder) = folder.path() else {
+            let Some(folder) = crate::paths::picked_path(&folder) else {
                 invalidate_generation(generation);
                 show_fixed_alert(
                     &parent,

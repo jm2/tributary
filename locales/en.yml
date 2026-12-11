@@ -126,6 +126,8 @@ preferences:
   download_folder: "Download Folder"
   select_download_folder: "Select Download Folder"
   library_restart_hint: "Restart Tributary to apply library folder changes."
+  folder_without_path_heading: "Can't Use This Folder"
+  folder_without_path_body: "Choose a folder stored on this device. Folders that another app or a network location provides can't be used."
   reauthorize_folder: "Reauthorize…"
   select_reauthorization_folder: "Select the Same Library Folder"
   reauthorization_confirmation_heading: "Confirm Library Reauthorization"
