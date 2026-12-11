@@ -1,0 +1,67 @@
+amcaudiodec: describe ADTS streams to the AAC decoder
+
+Android's decoder needs an AudioSpecificConfig for ADTS streams as well, or it
+rejects every frame. Most AAC internet radio is ADTS, over HTTP or HLS.
+
+--- a/subprojects/gst-plugins-bad/sys/androidmedia/gstamcaudiodec.c
++++ b/subprojects/gst-plugins-bad/sys/androidmedia/gstamcaudiodec.c
+@@ -31,6 +31,7 @@
+ 
+ #include <gst/gst.h>
+ #include <gst/audio/audio.h>
++#include <gst/pbutils/codec-utils.h>
+ #include <string.h>
+ 
+ #ifdef HAVE_ORC
+@@ -825,6 +826,34 @@
+   return TRUE;
+ }
+ 
++/* Android's AAC decoder needs an AudioSpecificConfig for ADTS streams too.
++ * Without one it rejects every frame. ADTS caps have none, so make it. */
++static guint8 *
++gst_amc_audio_dec_make_aac_config (GstStructure * s, gint rate, gint channels)
++{
++  const gchar *profile = gst_structure_get_string (s, "base-profile");
++  gint rate_index = gst_codec_utils_aac_get_index_from_sample_rate (rate);
++  guint object_type = 2;        /* LC */
++  guint config;
++  guint8 *data;
++
++  if (rate_index < 0 || channels < 1 || channels > 8 || channels == 7)
++    return NULL;
++
++  if (g_strcmp0 (profile, "main") == 0)
++    object_type = 1;
++  else if (g_strcmp0 (profile, "ssr") == 0)
++    object_type = 3;
++  else if (g_strcmp0 (profile, "ltp") == 0)
++    object_type = 4;
++
++  config = object_type << 11 | rate_index << 7 |
++      (channels == 8 ? 7 : channels) << 3;
++  data = g_malloc (2);
++  GST_WRITE_UINT16_BE (data, config);
++  return data;
++}
++
+ static gboolean
+ gst_amc_audio_dec_set_format (GstAudioDecoder * decoder, GstCaps * caps)
+ {
+@@ -965,6 +994,16 @@
+       g_free (fname);
+       j++;
+     }
++  } else if (g_strcmp0 (gst_structure_get_string (s, "stream-format"),
++          "adts") == 0) {
++    guint8 *data = gst_amc_audio_dec_make_aac_config (s, rate, channels);
++
++    if (data) {
++      self->codec_datas = g_list_prepend (self->codec_datas, data);
++      gst_amc_format_set_buffer (format, "csd-0", data, 2, &err);
++      if (err)
++        GST_ELEMENT_WARNING_FROM_ERROR (self, err);
++    }
+   }
+ 
+   format_string = gst_amc_format_to_string (format, &err);
