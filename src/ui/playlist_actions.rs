@@ -1127,12 +1127,13 @@ fn handle_export_playlist(
                         }
                     };
 
-                    let export_path = path.clone();
+                    #[cfg(not(target_os = "android"))]
+                    let file = path.clone();
                     tokio::task::spawn_blocking(move || {
                         #[cfg(target_os = "android")]
                         return crate::android::storage::export_xspf(&tracks, &file);
                         #[cfg(not(target_os = "android"))]
-                        crate::local::playlist_io::export_xspf(&tracks, &export_path)
+                        crate::local::playlist_io::export_xspf(&tracks, &file)
                     })
                     .await
                     .map_err(|error| {
