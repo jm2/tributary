@@ -353,8 +353,7 @@ fn assert_release_asset_set(checksums: &str) {
         [
             "tributary-aarch64.rpm",
             "tributary-amd64.deb",
-            "tributary-android-arm64.apk",
-            "tributary-android-x64.apk",
+            "tributary-android.apk",
             "tributary-arm64.deb",
             "tributary-linux-aarch64.flatpak",
             "tributary-linux-x86_64.flatpak",
@@ -2408,6 +2407,58 @@ fn android_build_installs_the_toolchain_its_caller_names() {
         installs[0]["with"]["toolchain"].as_str(),
         Some("${{ inputs.rust }}"),
         "the Android build must install the toolchain that release.yml pins"
+    );
+}
+
+#[test]
+fn releases_sign_one_apk_with_every_architecture() {
+    let android = android_workflow();
+    let universal = &android["jobs"]["universal"];
+    assert_eq!(
+        universal["needs"].as_str(),
+        Some("apk"),
+        "the universal APK must wait for every architecture's build"
+    );
+    assert!(
+        universal["timeout-minutes"].as_u64().is_some(),
+        "a hung merge must not hold a runner for six hours"
+    );
+    let merge = step_named(universal, "Merge the APKs")["run"]
+        .as_str()
+        .unwrap_or_default();
+    let architectures = android["jobs"]["apk"]["strategy"]["matrix"]["include"]
+        .as_sequence()
+        .expect("android.yml must build a matrix of architectures");
+    for entry in architectures {
+        let arch = entry["arch"]
+            .as_str()
+            .expect("matrix entries must name an arch");
+        assert!(
+            merge.contains(&format!("dist/tributary-android-{arch}-unsigned.apk")),
+            "the universal APK must hold the {arch} libraries"
+        );
+    }
+    let upload = step_named(universal, "Upload the unsigned APK");
+    assert_eq!(
+        upload["with"]["name"].as_str(),
+        Some("tributary-android-unsigned")
+    );
+
+    let release = release_workflow();
+    let download = release["jobs"]["android-sign"]["steps"]
+        .as_sequence()
+        .into_iter()
+        .flatten()
+        .find(|step| {
+            step["uses"]
+                .as_str()
+                .is_some_and(|uses| uses.starts_with("actions/download-artifact@"))
+        })
+        .expect("the signing job must download the unsigned APK");
+    assert_eq!(
+        download["with"]["name"].as_str(),
+        Some("tributary-android-unsigned"),
+        "releases must sign the APK that holds every architecture"
     );
 }
 

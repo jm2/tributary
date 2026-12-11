@@ -177,10 +177,9 @@ winget install jm2.Tributary
 
 ### Android
 
-Download `tributary-android-arm64.apk` from the
-[Releases](https://github.com/jm2/tributary/releases) page and open it. Android asks you to allow
-installs from your browser or file manager first. Use `tributary-android-x64.apk` on devices with
-an Intel or AMD processor. Tributary isn't on Google Play and doesn't update itself: install a
+Download `tributary-android.apk` from the [Releases](https://github.com/jm2/tributary/releases)
+page and open it. Android asks you to allow installs from your browser or file manager first. The
+same APK works on ARM and on Intel or AMD devices. Tributary isn't on Google Play and doesn't update itself: install a
 newer APK over the old one to keep your library.
 
 - On first launch Tributary asks for access to your music and scans the `Music` folder. Add other

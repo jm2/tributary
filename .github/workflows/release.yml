@@ -627,7 +627,7 @@ jobs:
   # The key is in the android-release environment, which only `main` and `v*`
   # tags can use (docs/android.md).
   android-sign:
-    name: Sign Android APKs
+    name: Sign the Android APK
     needs: android
     runs-on: ubuntu-24.04
     environment: android-release
@@ -639,8 +639,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: tributary-android-*-unsigned
-          merge-multiple: true
+          name: tributary-android-unsigned
 
       - name: Sign and verify
         env:
@@ -666,21 +665,18 @@ jobs:
           trap 'rm -f "$keystore"' EXIT
           base64 --decode <<< "$ANDROID_SIGNING_KEY" > "$keystore"
           mkdir signed
-          for arch in arm64 x64; do
-            apk="tributary-android-$arch"
-            "$tools/zipalign" -P 16 4 "$apk-unsigned.apk" "$apk-aligned.apk"
-            "$tools/apksigner" sign --ks "$keystore" --ks-key-alias "$ANDROID_KEY_ALIAS" \
-              --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD \
-              --v4-signing-enabled false --out "signed/$apk.apk" "$apk-aligned.apk"
-            # Another valid key would publish APKs that no installed copy accepts.
-            certs="$("$tools/apksigner" verify --print-certs "signed/$apk.apk")"
-            echo "$certs"
-            actual="$(sed -n 's/^Signer.* certificate SHA-256 digest: //p' <<< "$certs" | sort -u)"
-            if [[ "$actual" != "$expected" ]]; then
-              echo "$apk.apk is signed by certificate ${actual:-(none)}, not $expected" >&2
-              exit 1
-            fi
-          done
+          "$tools/zipalign" -P 16 4 tributary-android-unsigned.apk tributary-android-aligned.apk
+          "$tools/apksigner" sign --ks "$keystore" --ks-key-alias "$ANDROID_KEY_ALIAS" \
+            --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD \
+            --v4-signing-enabled false --out signed/tributary-android.apk tributary-android-aligned.apk
+          # Another valid key would publish an APK that no installed copy accepts.
+          certs="$("$tools/apksigner" verify --print-certs signed/tributary-android.apk)"
+          echo "$certs"
+          actual="$(sed -n 's/^Signer.* certificate SHA-256 digest: //p' <<< "$certs" | sort -u)"
+          if [[ "$actual" != "$expected" ]]; then
+            echo "tributary-android.apk is signed by certificate ${actual:-(none)}, not $expected" >&2
+            exit 1
+          fi
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -709,8 +705,7 @@ jobs:
           expected_assets=(
             'tributary-aarch64.rpm'
             'tributary-amd64.deb'
-            'tributary-android-arm64.apk'
-            'tributary-android-x64.apk'
+            'tributary-android.apk'
             'tributary-arm64.deb'
             'tributary-linux-aarch64.flatpak'
             'tributary-linux-x86_64.flatpak'
@@ -726,8 +721,7 @@ jobs:
           trap 'rm -f "$release_file_list"' EXIT
           find . -type f \( -name '*.zip' -o -name '*.dmg' -o -name '*.flatpak' \
             -o -name '*.deb' -o -name '*.rpm' -o -name '*.pkg.tar.zst' \
-            -o -name '*-setup.exe' -o -name 'tributary-android-arm64.apk' \
-            -o -name 'tributary-android-x64.apk' \) -print0 > "$release_file_list"
+            -o -name '*-setup.exe' -o -name 'tributary-android.apk' \) -print0 > "$release_file_list"
           mapfile -d '' release_files < "$release_file_list"
           if (( ${#release_files[@]} == 0 )); then
             echo 'No release artifacts were downloaded' >&2
@@ -826,6 +820,5 @@ jobs:
             release-assets/*.deb
             release-assets/*.rpm
             release-assets/*.pkg.tar.zst
-            release-assets/tributary-android-arm64.apk
-            release-assets/tributary-android-x64.apk
+            release-assets/tributary-android.apk
             release-assets/SHA256SUMS.txt
