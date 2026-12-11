@@ -10,6 +10,7 @@ const CI_WORKFLOW: &str = include_str!("../.github/workflows/ci.yml");
 const RUST_TOOLCHAIN_MANIFEST: &str = include_str!("../.github/rust-toolchain.toml");
 const DEPENDABOT_CONFIG: &str = include_str!("../.github/dependabot.yml");
 const DEPENDABOT_AUTOMERGE: &str = include_str!("../.github/workflows/dependabot-automerge.yml");
+const ANDROID_WORKFLOW: &str = include_str!("../.github/workflows/android.yml");
 const RELEASE_WORKFLOW: &str = include_str!("../.github/workflows/release.yml");
 const FUZZ_WORKFLOW: &str = include_str!("../.github/workflows/fuzz.yml");
 const SECURITY_AUDIT_WORKFLOW: &str = include_str!("../.github/workflows/security-audit.yml");
@@ -352,6 +353,8 @@ fn assert_release_asset_set(checksums: &str) {
         [
             "tributary-aarch64.rpm",
             "tributary-amd64.deb",
+            "tributary-android-arm64.apk",
+            "tributary-android-x64.apk",
             "tributary-arm64.deb",
             "tributary-linux-aarch64.flatpak",
             "tributary-linux-x86_64.flatpak",
@@ -2016,6 +2019,7 @@ fn hosted_ai_reviewer_remains_decommissioned() {
     assert_eq!(
         workflows,
         [
+            "android.yml",
             "bundled-libraries.yml",
             "ci.yml",
             "dependabot-automerge.yml",
@@ -2186,6 +2190,14 @@ fn ci_documentation_only_changes_still_report_every_platform_check() {
                 "{id} must skip only for documentation-only changes and run if detection fails"
             );
         }
+        // A called workflow's jobs report as "caller / job".
+        let android: serde_yaml::Value =
+            serde_yaml::from_str(ANDROID_WORKFLOW).expect("android.yml must parse");
+        let (job, prefix) = match job["uses"].as_str() {
+            Some("./.github/workflows/android.yml") => (&android["jobs"]["apk"], "Android / "),
+            Some(other) => panic!("{id} calls {other}, whose checks this test doesn't know"),
+            None => (job, ""),
+        };
         let Some(include) = job["strategy"]["matrix"]["include"].as_sequence() else {
             continue;
         };
@@ -2194,7 +2206,8 @@ fn ci_documentation_only_changes_still_report_every_platform_check() {
             let arch = entry["arch"]
                 .as_str()
                 .expect("matrix entries must name an arch");
-            expanded_matrix_names.push(name.replace("${{ matrix.arch }}", arch));
+            let name = name.replace("${{ matrix.arch }}", arch);
+            expanded_matrix_names.push(format!("{prefix}{name}"));
         }
     }
 
@@ -2253,6 +2266,9 @@ fn workflow_actions_are_pinned_to_full_commit_shas() {
                 continue;
             };
             let reference = action.split('#').next().unwrap_or_default().trim();
+            if reference.starts_with("./") {
+                continue; // a workflow of this same commit
+            }
             let (name, revision) = reference
                 .rsplit_once('@')
                 .unwrap_or_else(|| panic!("{workflow}: `{reference}` must name a revision"));
@@ -2335,6 +2351,42 @@ fn release_builds_use_one_exact_stable_toolchain() {
             step["with"]["toolchain"].as_str(),
             Some("${{ env.RUST_RELEASE_TOOLCHAIN }}"),
             "every rustup-based release build must install the pinned toolchain"
+        );
+    }
+    assert_eq!(
+        (
+            workflow["jobs"]["prepare"]["outputs"]["rust"].as_str(),
+            workflow["jobs"]["android"]["with"]["rust"].as_str(),
+        ),
+        (
+            Some("${{ env.RUST_RELEASE_TOOLCHAIN }}"),
+            Some("${{ needs.prepare.outputs.rust }}"),
+        ),
+        "the Android build must get the pinned toolchain as well"
+    );
+}
+
+#[test]
+fn only_the_android_signing_job_sees_the_key() {
+    let workflow = release_workflow();
+    let jobs = workflow["jobs"].as_mapping().expect("release jobs");
+    for (id, job) in jobs {
+        let source = serde_yaml::to_string(job).expect("job YAML");
+        let signs = id.as_str() == Some("android-sign");
+        assert_eq!(
+            source.contains("secrets.ANDROID_"),
+            signs,
+            "{id:?}: only android-sign may read the Android signing secrets"
+        );
+        if signs {
+            assert!(
+                !source.contains("actions/checkout") && !source.contains("build.sh"),
+                "the job that holds the key must not run code from the repository"
+            );
+        }
+        assert!(
+            job["secrets"].is_null(),
+            "{id:?}: no called workflow may be handed secrets"
         );
     }
 }

@@ -780,7 +780,7 @@ jobs:
   build-android:
     name: Android
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     uses: ./.github/workflows/android.yml
 
   # ── Documentation-only stand-ins ──────────────────────────────────────────
@@ -802,6 +802,8 @@ jobs:
           - macOS (aarch64)
           - Windows (x86_64)
           - Windows (aarch64)
+          - Android / APK (arm64)
+          - Android / APK (x64)
     steps:
       - name: Report the skipped native build
         run: echo "Only documentation changed; the native build and tests were skipped."

@@ -41,6 +41,8 @@ jobs:
       tag: ${{ steps.release.outputs.tag }}
       version: ${{ steps.source.outputs.version }}
       dry_run: ${{ steps.release.outputs.dry_run }}
+      # android.yml takes it as an input, where `env` isn't available.
+      rust: ${{ env.RUST_RELEASE_TOOLCHAIN }}
     steps:
       - name: Validate requested tag
         id: release
@@ -618,7 +620,7 @@ jobs:
     uses: ./.github/workflows/android.yml
     with:
       ref: ${{ needs.prepare.outputs.build_ref }}
-      rust: "1.99.0" # RUST_RELEASE_TOOLCHAIN; `env` isn't available here
+      rust: ${{ needs.prepare.outputs.rust }}
 
   # The only job that sees the signing key. It runs no project or build code.
   # Android accepts an update only if it has the same key as the installed app.
