@@ -1,0 +1,50 @@
+filechooser/android: offer files, and a name to save as
+
+Android's picker takes only MIME types. Filters by file name left an empty list
+of them, which hid every file and folder. Also pass on the suggested name.
+
+--- a/gtk/gtkfilechoosernativeandroid.c
++++ b/gtk/gtkfilechoosernativeandroid.c
+@@ -112,7 +112,7 @@
+   data->cancellable = g_cancellable_new();
+ 
+   JNIEnv *env = gdk_android_get_env ();
+-  (*env)->PushLocalFrame (env, 8);
++  (*env)->PushLocalFrame (env, 10);
+ 
+   GtkFileChooserAction action = gtk_file_chooser_get_action ((GtkFileChooser *)self);
+   jstring jaction;
+@@ -139,6 +139,16 @@
+                             gdk_android_get_java_cache ()->a_intent.extra_allow_multiple,
+                             gtk_file_chooser_get_select_multiple ((GtkFileChooser *)self->dialog));
+ 
++  char *name = action == GTK_FILE_CHOOSER_ACTION_SAVE
++                   ? gtk_file_chooser_get_current_name ((GtkFileChooser *)self)
++                   : NULL;
++  if (name && *name)
++    (*env)->CallObjectMethod (env, intent,
++                              gdk_android_get_java_cache ()->a_intent.put_extra_string,
++                              gdk_android_get_java_cache ()->a_intent.extra_title,
++                              gdk_android_utf8_to_java (name));
++  g_free (name);
++
+   if (action != GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER)
+     {
+       GListModel *filters = gtk_file_chooser_get_filters ((GtkFileChooser *)self);
+@@ -167,10 +177,12 @@
+                                                                                         gdk_android_get_java_cache ()->j_string.klass,
+                                                                                         NULL));
+ 
+-          (*env)->CallObjectMethod (env, intent,
+-                                    gdk_android_get_java_cache ()->a_intent.put_extra_string_array,
+-                                    gdk_android_get_java_cache ()->a_intent.extra_mimetypes,
+-                                    mime_filters);
++          /* An empty list would match nothing. Filters by name leave one. */
++          if ((*env)->GetArrayLength (env, mime_filters) > 0)
++            (*env)->CallObjectMethod (env, intent,
++                                      gdk_android_get_java_cache ()->a_intent.put_extra_string_array,
++                                      gdk_android_get_java_cache ()->a_intent.extra_mimetypes,
++                                      mime_filters);
+         }
+       else
+         {

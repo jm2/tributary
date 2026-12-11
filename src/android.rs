@@ -223,6 +223,14 @@ fn application<'local>(env: &mut Env<'local>) -> jni::errors::Result<JObject<'lo
     .l()
 }
 
+/// Connect this thread to Java until it ends. GTK reads, writes and frees the
+/// files that the user picks through Java, and crashes on other threads.
+pub fn attach_thread() {
+    if let Err(error) = with_java(|_, _| Ok::<_, jni::errors::Error>(())) {
+        tracing::warn!(%error, "thread not connected to Java");
+    }
+}
+
 /// Call Java, with the running `Application` object.
 fn with_java<T, E: From<jni::errors::Error>>(
     call: impl FnOnce(&mut Env<'_>, &JObject<'_>) -> Result<T, E>,

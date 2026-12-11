@@ -1081,6 +1081,8 @@ fn handle_export_playlist(
             // atomic filesystem replacement from async workers.
             let path = path.clone();
             let pid = pid.clone();
+            #[cfg(target_os = "android")]
+            let picked = file.clone();
             let (result_tx, result_rx) =
                 tokio::sync::oneshot::channel::<Result<std::path::PathBuf, String>>();
             rt.spawn(async move {
@@ -1150,6 +1152,8 @@ fn handle_export_playlist(
 
                 if let Err(error) = &outcome {
                     tracing::error!(error = %error, "XSPF playlist export failed");
+                    #[cfg(target_os = "android")]
+                    crate::android::storage::remove_if_empty(&picked);
                 }
                 let _ = result_tx.send(outcome);
             });

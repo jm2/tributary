@@ -321,8 +321,11 @@ fn main() {
     // ── Tokio Runtime (background thread) ────────────────────────────
     // GTK owns the main thread.  We run tokio on a dedicated thread
     // and keep a handle for spawning async tasks from signal handlers.
+    let mut runtime = tokio::runtime::Builder::new_multi_thread();
+    #[cfg(target_os = "android")]
+    runtime.on_thread_start(android::attach_thread);
     let rt = Arc::new(
-        tokio::runtime::Builder::new_multi_thread()
+        runtime
             .enable_all()
             .build()
             .expect("Failed to create tokio runtime"),

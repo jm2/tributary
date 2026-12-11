@@ -94,6 +94,15 @@ pub fn export_xspf(tracks: &[track::Model], file: &gio::File) -> anyhow::Result<
     Ok(())
 }
 
+/// Remove the file that Android's picker created, after a failed export.
+pub fn remove_if_empty(file: &gio::File) {
+    let size = gio::FILE_ATTRIBUTE_STANDARD_SIZE;
+    let info = file.query_info(size, gio::FileQueryInfoFlags::NONE, gio::Cancellable::NONE);
+    if info.is_ok_and(|info| info.has_attribute(size) && info.size() == 0) {
+        let _ = file.delete(gio::Cancellable::NONE);
+    }
+}
+
 /// Where the file that identifies the library folder `root` belongs. Android
 /// won't let apps create one in a music folder, so it goes in the app's own
 /// folder on the same volume, and still disappears along with the volume.
