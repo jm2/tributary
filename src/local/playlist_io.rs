@@ -179,11 +179,17 @@ pub fn serialize_xspf(tracks: &[track::Model]) -> anyhow::Result<Vec<u8>> {
 /// match the wrong one.
 #[cfg_attr(target_os = "android", allow(dead_code))]
 pub fn import_xspf(path: &Path) -> anyhow::Result<XspfImport> {
-    read_xspf(fs::File::open(path)?, path)
+    read(fs::File::open(path)?, path, Some(path))
 }
 
-/// [`import_xspf`] for a file that's already open. `path` is only a name here.
+/// [`import_xspf`] for a file that's already open. `path` may be only a name,
+/// and then relative `<location>`s have nothing to resolve against.
+#[cfg(any(target_os = "android", test))]
 pub fn read_xspf(file: impl Read, path: &Path) -> anyhow::Result<XspfImport> {
+    read(file, path, path.is_absolute().then_some(path))
+}
+
+fn read(file: impl Read, path: &Path, base: Option<&Path>) -> anyhow::Result<XspfImport> {
     let mut bytes = Vec::new();
     file.take(MAX_XSPF_IMPORT_BYTES + 1)
         .read_to_end(&mut bytes)?;
@@ -194,7 +200,7 @@ pub fn read_xspf(file: impl Read, path: &Path) -> anyhow::Result<XspfImport> {
         );
     }
     let content = String::from_utf8(bytes).map_err(|_| anyhow!("XSPF file is not UTF-8"))?;
-    let imported = parse_xspf(&content, Some(path))?;
+    let imported = parse_xspf(&content, base)?;
 
     info!(
         path = %path.display(),
@@ -956,7 +962,7 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use super::{
-        export_xspf, import_xspf, match_imported_track, parse_xspf, serialize_xspf,
+        export_xspf, import_xspf, match_imported_track, parse_xspf, read_xspf, serialize_xspf,
         temporary_file_prefix, ImportedTrack, MAX_XSPF_IMPORT_BYTES,
     };
     use crate::db::entities::track;
@@ -1288,6 +1294,23 @@ mod tests {
             .tracks
             .iter()
             .all(|track| track.file_path.is_empty()));
+    }
+
+    #[test]
+    fn relative_locations_stay_unresolved_without_the_playlists_path() {
+        // On Android a playlist that another app provides has only a name.
+        let document = concat!(
+            "<playlist version='1' xmlns='http://xspf.org/ns/0/'><trackList>",
+            "<track><location>Song.flac</location></track>",
+            "<track><location>file:///music/Absolute.flac</location></track>",
+            "</trackList></playlist>"
+        );
+        let imported =
+            read_xspf(document.as_bytes(), Path::new("Mix.xspf")).expect("parse a named playlist");
+        let tracks = imported.tracks;
+        assert_eq!(tracks.len(), 2);
+        assert!(tracks[0].file_path.is_empty());
+        assert_eq!(tracks[1].file_path, "/music/Absolute.flac");
     }
 
     #[test]

@@ -11,6 +11,9 @@
 //! `SHGetKnownFolderPath` and ignores `HOME` and the `XDG_*` variables, so
 //! redirecting only those variables does not isolate the child there.
 
+#[cfg(any(target_os = "android", test))]
+pub mod android_storage;
+
 /// Environment variable used only by process-isolated tests to redirect
 /// [`data_dir`] into a private sandbox.
 #[cfg(test)]

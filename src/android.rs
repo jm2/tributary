@@ -78,8 +78,11 @@ fn output_to_logcat() {
         std::fs::File::from_raw_fd(pipe[0])
     };
     std::thread::spawn(move || {
-        for line in BufReader::new(reader).lines().map_while(Result::ok) {
-            if let Ok(line) = CString::new(line) {
+        // A line needn't be valid UTF-8, and mustn't end the forwarding: then
+        // writing to standard output or error would fail, and `eprintln!` panic.
+        for mut line in BufReader::new(reader).split(b'\n').map_while(Result::ok) {
+            line.retain(|&byte| byte != 0);
+            if let Ok(line) = CString::new(String::from_utf8_lossy(&line).into_owned()) {
                 const INFO: c_int = 4;
                 // SAFETY: two NUL-terminated strings that outlive the call.
                 unsafe { __android_log_write(INFO, c"tributary".as_ptr(), line.as_ptr()) };
@@ -190,13 +193,21 @@ fn connect_java() -> Result<(), String> {
     let vm = unsafe { JavaVM::from_raw(vm) };
     vm.attach_current_thread(|env| -> jni::errors::Result<()> {
         let app = application(env)?;
+        // First and apart from the rest: without it, the first HTTPS request
+        // panics.
+        let verifier = env
+            .new_local_ref(&app)
+            .and_then(|app| rustls_platform_verifier::android::init_with_env(env, app));
         // Creates the app's folder on each memory card, for `storage`.
-        env.call_method(
+        let card_folders = env.call_method(
             &app,
             jni_str!("getExternalFilesDirs"),
             jni_sig!("(Ljava/lang/String;)[Ljava/io/File;"),
             &[JValue::Object(&JObject::null())],
-        )?;
+        );
+        if let Err(error) = card_folders {
+            eprintln!("Couldn't create Tributary's folders on memory cards: {error}");
+        }
         let loader = env
             .call_method(
                 &app,
@@ -208,7 +219,7 @@ fn connect_java() -> Result<(), String> {
         // Never released: it's used for as long as the process runs.
         let loader = env.new_global_ref(loader)?.into_raw();
         CLASS_LOADER.store(loader.cast(), Ordering::Release);
-        rustls_platform_verifier::android::init_with_env(env, app)
+        verifier
     })
     .map_err(|error| error.to_string())
 }

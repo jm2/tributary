@@ -142,7 +142,7 @@ fn service_class<'local>(env: &mut Env<'local>) -> Result<JClass<'local>, Error>
         )?
         .l()?;
     let class = env.cast_local::<JClass>(class)?;
-    if !REGISTERED.swap(true, Ordering::AcqRel) {
+    if !REGISTERED.load(Ordering::Acquire) {
         // SAFETY: `on_action` has the signature named here, and is static.
         unsafe {
             env.register_native_methods(
@@ -154,6 +154,8 @@ fn service_class<'local>(env: &mut Env<'local>) -> Result<JClass<'local>, Error>
                 )],
             )?;
         }
+        // Only once it worked: until then, Java's `onAction` would throw.
+        REGISTERED.store(true, Ordering::Release);
     }
     Ok(class)
 }

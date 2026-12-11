@@ -5,6 +5,8 @@
 
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::Duration;
 
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
@@ -14,13 +16,12 @@ use tokio::sync::Semaphore;
 
 use crate::db::entities::track;
 use crate::local::playlist_io::{self, XspfImport};
+use crate::paths::android_storage;
 
 /// Android 13 split the permission for audio off from this one, which the
 /// manifest asks for on older versions only.
 const OLD_PERMISSION: &str = "android.permission.READ_EXTERNAL_STORAGE";
 const PERMISSION: &str = "android.permission.READ_MEDIA_AUDIO";
-
-const APP_DATA: &str = "/Android/data/";
 
 #[link(name = "gtk-4")]
 extern "C" {
@@ -30,9 +31,7 @@ extern "C" {
 /// The user's shared storage, such as `/storage/emulated/0`, and Tributary's
 /// package name. GTK keeps the app's data in that storage.
 fn shared_storage() -> Option<(PathBuf, String)> {
-    let data = glib::user_data_dir();
-    let (volume, data) = data.to_str()?.split_once(APP_DATA)?;
-    Some((volume.into(), data.split('/').next()?.to_owned()))
+    android_storage::shared_storage(&glib::user_data_dir())
 }
 
 pub fn music_dir() -> Option<PathBuf> {
@@ -50,26 +49,10 @@ pub fn download_dir() -> Option<PathBuf> {
 /// Only those of Android's own storage stand for a file with a path.
 pub fn local_path(file: &gio::File) -> Option<PathBuf> {
     let uri = file.uri();
-    let Some(address) = uri.strip_prefix("content://") else {
+    if !uri.starts_with("content://") {
         return file.path();
-    };
-    let (authority, path) = address.split_once('/')?;
-    // "10@" in front of the authority names a user.
-    if authority.rsplit('@').next() != Some("com.android.externalstorage.documents") {
-        return None;
     }
-    let document = glib::Uri::unescape_string(path.rsplit('/').next()?, None::<&str>)?;
-    let (volume, path) = document.split_once(':')?;
-    let volume = match volume {
-        "primary" => shared_storage()?.0,
-        "home" => shared_storage()?.0.join("Documents"),
-        card => Path::new("/storage").join(card),
-    };
-    Some(if path.is_empty() {
-        volume
-    } else {
-        volume.join(path)
-    })
+    android_storage::document_path(&uri, &shared_storage()?.0)
 }
 
 /// Its path, or only its name when another app provides it.
@@ -107,19 +90,9 @@ pub fn remove_if_empty(file: &gio::File) {
 /// won't let apps create one in a music folder, so it goes in the app's own
 /// folder on the same volume, and still disappears along with the volume.
 pub fn root_identity_path(root: &Path, name: &str) -> PathBuf {
-    let depth = if root.starts_with("/storage/emulated") {
-        4
-    } else {
-        3
-    };
-    let volume: PathBuf = root.components().take(depth).collect();
-    match (root.strip_prefix(&volume), shared_storage()) {
-        (Ok(folder), Some((_, package))) if root.starts_with("/storage") => volume
-            .join(format!("{}{package}", &APP_DATA[1..]))
-            .join("files/library-folders")
-            .join(folder)
-            .join(name),
-        _ => root.join(name),
+    match shared_storage() {
+        Some((_, package)) => android_storage::root_identity_path(root, name, &package),
+        None => root.join(name),
     }
 }
 
@@ -178,6 +151,10 @@ pub fn request_access(window: &impl IsA<gtk::Window>, first_time: bool) -> bool 
 /// Closed once the first run's question is answered, or there isn't one.
 static ANSWERED: Semaphore = Semaphore::const_new(0);
 
+/// How long Android may take to show its question. Once the user has refused
+/// twice, it refuses at once without asking, and the focus never leaves.
+const QUESTION_SHOWN_WITHIN: Duration = Duration::from_secs(3);
+
 /// Wait until it's known whether Tributary may read music, so the first scan
 /// doesn't find a folder that can't be read.
 pub async fn access_decided() {
@@ -192,7 +169,7 @@ pub fn set_up(window: &adw::ApplicationWindow) {
             return;
         };
         let window = window.downgrade();
-        let (asked, covered) = (Cell::new(false), Cell::new(false));
+        let (asked, covered) = (Cell::new(false), Rc::new(Cell::new(false)));
         // The window's `is-active` would wait for the first touch. Android's
         // question takes the focus, and gives it back once it's answered.
         toplevel.connect_state_notify(move |toplevel| {
@@ -204,7 +181,15 @@ pub fn set_up(window: &adw::ApplicationWindow) {
                 let asking = window
                     .upgrade()
                     .is_some_and(|window| request_access(&window, true));
-                if !asking {
+                if asking {
+                    let covered = covered.clone();
+                    glib::timeout_add_local_once(QUESTION_SHOWN_WITHIN, move || {
+                        if !covered.get() {
+                            tracing::info!("Android refused access to music without asking");
+                            ANSWERED.close();
+                        }
+                    });
+                } else {
                     ANSWERED.close();
                 }
             }
