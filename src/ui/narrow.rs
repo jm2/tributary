@@ -313,6 +313,15 @@ impl NarrowLayout {
         &self.root
     }
 
+    /// The split view whose sidebar slides in over narrow windows.
+    #[cfg(target_os = "android")]
+    pub fn split(&self) -> adw::OverlaySplitView {
+        self.root
+            .child()
+            .and_downcast()
+            .expect("the root holds the split view")
+    }
+
     pub fn set_track_menu(&self, popup: ContextMenuPopupFn) {
         *self.track_menu.borrow_mut() = Some(popup);
     }

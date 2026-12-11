@@ -130,6 +130,8 @@ fn dispatch_application_quit<W, CloseWindow, QuitApplication>(
 }
 
 fn request_application_quit(app: &adw::Application) {
+    #[cfg(target_os = "android")]
+    android::window::allow_close();
     dispatch_application_quit(
         select_existing_window(app.active_window(), app.windows()),
         |window| window.close(),
@@ -538,6 +540,10 @@ fn main() {
 
     // Run the GTK main loop.  This blocks until the last window closes.
     let exit_code = app.run();
+    // GTK ends an Android app itself, on the thread Android requires.
+    #[cfg(target_os = "android")]
+    let _ = exit_code;
+    #[cfg(not(target_os = "android"))]
     std::process::exit(exit_code.into());
 }
 

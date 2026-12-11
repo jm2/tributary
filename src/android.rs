@@ -16,6 +16,7 @@ use gtk::glib;
 use jni::{jni_sig, jni_str, sys};
 
 pub mod media_controls;
+pub mod window;
 
 static JAVA_VM: AtomicPtr<sys::JavaVM> = AtomicPtr::new(std::ptr::null_mut());
 static CLASS_LOADER: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());

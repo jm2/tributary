@@ -2059,6 +2059,8 @@ pub(crate) fn build_window(
     let shutdown_library_events = engine_rx.clone();
     let shutdown_playlist_actions = playlist_action_rx.clone();
     let shutdown_server_playlists = server_playlist_coordinator.clone();
+    #[cfg(target_os = "android")]
+    crate::android::window::set_up(app, &window, &narrow_layout.split());
     let shutdown_server_playlist_barrier = server_playlist_coordinator_barrier.clone();
     let shutdown_server_playlist_browser = server_playlist_browser.clone();
     let shutdown_lastfm_application = lastfm_application.clone();
