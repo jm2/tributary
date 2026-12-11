@@ -51,6 +51,14 @@ pub fn music_dir() -> Option<std::path::PathBuf> {
     dirs::audio_dir().or_else(|| dirs::home_dir().map(|home| home.join("Music")))
 }
 
+/// Resolve the folder that downloads get a subfolder in.
+pub fn download_parent_dir() -> Option<std::path::PathBuf> {
+    #[cfg(target_os = "android")]
+    return crate::android::storage::download_dir();
+    #[cfg(not(target_os = "android"))]
+    music_dir()
+}
+
 /// The local path of a file or folder picked in a dialog, if it has one.
 pub fn picked_path(file: &gtk::gio::File) -> Option<std::path::PathBuf> {
     #[cfg(target_os = "android")]

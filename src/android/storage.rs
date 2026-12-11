@@ -36,6 +36,12 @@ pub fn music_dir() -> Option<PathBuf> {
     shared_storage().map(|(storage, _)| storage.join("Music"))
 }
 
+/// Android lets apps put only finished audio files in Music, and a download
+/// starts out as a `.part` file.
+pub fn download_dir() -> Option<PathBuf> {
+    shared_storage().map(|(storage, _)| storage.join("Download"))
+}
+
 /// The path of what the user picked in one of Android's dialogs. They return
 /// `content://` addresses, whose `path()` looks like a path but isn't one.
 /// Only those of Android's own storage stand for a file with a path.

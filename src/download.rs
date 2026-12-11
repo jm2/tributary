@@ -41,7 +41,7 @@ const MAX_NAME_BYTES: usize = 120;
 /// `<platform music directory>/Tributary Downloads`, falling back to `~/Music`
 /// like the default library folder.
 pub fn default_download_dir() -> Option<PathBuf> {
-    crate::paths::music_dir().map(|music| music.join(DEFAULT_FOLDER_NAME))
+    crate::paths::download_parent_dir().map(|parent| parent.join(DEFAULT_FOLDER_NAME))
 }
 
 /// The tags a downloaded file is named by.
