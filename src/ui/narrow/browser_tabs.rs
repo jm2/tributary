@@ -12,7 +12,7 @@ use crate::ui::objects::BrowserItem;
 use crate::ui::preferences::{self, AppConfig};
 
 /// The height of an open pane.
-const PANE_HEIGHT: i32 = 200;
+pub(super) const PANE_HEIGHT: i32 = 200;
 
 pub(super) struct BrowserTabs {
     browser: gtk::Box,
@@ -175,7 +175,7 @@ impl BrowserTabs {
         if enabled {
             self.apply();
         } else {
-            let shown = self.browser.is_visible();
+            let shown = self.browser.get_visible();
             self.panes_box.set_visible(true);
             preferences::update_browser_visibility(
                 &self.browser,
