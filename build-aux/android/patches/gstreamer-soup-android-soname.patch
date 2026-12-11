@@ -1,3 +1,8 @@
+soup: find libsoup on Android
+
+Android packages shared libraries without versioned SONAMEs, so the plugin's
+dlopen() of libsoup-3.0.so.0 failed and HTTP streams didn't play.
+
 diff --git a/subprojects/gst-plugins-good/ext/soup/gstsouploader.c b/subprojects/gst-plugins-good/ext/soup/gstsouploader.c
 index b213dd1..1188a57 100644
 --- a/subprojects/gst-plugins-good/ext/soup/gstsouploader.c

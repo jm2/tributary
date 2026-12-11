@@ -1,3 +1,13 @@
+amc/ndk: report the NDK's dequeue failures as errors
+
+The NDK's dequeue calls return media_status_t failures, such as
+AMEDIA_ERROR_UNKNOWN (-10000), not Java's MediaCodec codes, and callers took
+them for unknown info codes instead of failing.
+
+Upstream fixed this differently in df435f82 ("androidmedia: handle NDK
+MediaCodec dequeue errors"), on main only. Drop this patch once the pinned
+GStreamer has it.
+
 diff --git a/subprojects/gst-plugins-bad/sys/androidmedia/ndk/gstamc-codec-ndk.c b/subprojects/gst-plugins-bad/sys/androidmedia/ndk/gstamc-codec-ndk.c
 index d8840a7..7b3f6d3 100644
 --- a/subprojects/gst-plugins-bad/sys/androidmedia/ndk/gstamc-codec-ndk.c

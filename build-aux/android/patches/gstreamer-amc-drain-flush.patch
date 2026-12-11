@@ -1,3 +1,14 @@
+amcaudiodec: resume the codec after draining
+
+Draining queues EOS, after which MediaCodec drops all input until it is
+flushed. The base class flushes after a discont drain only once the decoder has
+produced output, so a drain before the first output, or an EOS or SEGMENT_DONE
+drain followed by more data, left the decoder silent. Flush before the next
+frame in that case.
+
+This relies on the decoder keeping its codec-specific data across a flush
+before its first output, which MediaCodec's documentation doesn't promise.
+
 diff --git a/subprojects/gst-plugins-bad/sys/androidmedia/gstamcaudiodec.c b/subprojects/gst-plugins-bad/sys/androidmedia/gstamcaudiodec.c
 index 935a337..5148bbc 100644
 --- a/subprojects/gst-plugins-bad/sys/androidmedia/gstamcaudiodec.c

@@ -1,7 +1,8 @@
 filechooser/android: offer files, and a name to save as
 
-Android's picker takes only MIME types. Filters by file name left an empty list
-of them, which hid every file and folder. Also pass on the suggested name.
+Android's picker takes only MIME types. A filter by file name added none, so
+the list of types hid the files it matches, and an empty list hid every file
+and folder: then offer every file instead. Also pass on the suggested name.
 
 --- a/gtk/gtkfilechoosernativeandroid.c
 +++ b/gtk/gtkfilechoosernativeandroid.c
@@ -31,7 +32,22 @@ of them, which hid every file and folder. Also pass on the suggested name.
    if (action != GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER)
      {
        GListModel *filters = gtk_file_chooser_get_filters ((GtkFileChooser *)self);
-@@ -167,10 +177,12 @@
+@@ -147,11 +157,13 @@
+         {
+           jobject list = (*env)->NewObject (env, gdk_android_get_java_cache ()->j_arraylist.klass,
+                                             gdk_android_get_java_cache ()->j_arraylist.constructor);
++          gboolean only_types = TRUE;
+ 
+           for (guint i = 0; i < n_filters; i++)
+             {
+               GtkFileFilter *filter = g_list_model_get_item (filters, i);
+-              _gtk_file_filter_store_types_in_list (filter, list);
++              if (!_gtk_file_filter_store_types_in_list (filter, list))
++                only_types = FALSE;
+               g_object_unref (filter);
+             }
+ 
+@@ -167,10 +179,13 @@
                                                                                          gdk_android_get_java_cache ()->j_string.klass,
                                                                                          NULL));
  
@@ -39,8 +55,9 @@ of them, which hid every file and folder. Also pass on the suggested name.
 -                                    gdk_android_get_java_cache ()->a_intent.put_extra_string_array,
 -                                    gdk_android_get_java_cache ()->a_intent.extra_mimetypes,
 -                                    mime_filters);
-+          /* An empty list would match nothing. Filters by name leave one. */
-+          if ((*env)->GetArrayLength (env, mime_filters) > 0)
++          /* Types alone would hide the files that a filter matches by name,
++           * and an empty list matches nothing: then offer every file. */
++          if (only_types && (*env)->GetArrayLength (env, mime_filters) > 0)
 +            (*env)->CallObjectMethod (env, intent,
 +                                      gdk_android_get_java_cache ()->a_intent.put_extra_string_array,
 +                                      gdk_android_get_java_cache ()->a_intent.extra_mimetypes,
@@ -48,3 +65,42 @@ of them, which hid every file and folder. Also pass on the suggested name.
          }
        else
          {
+--- a/gtk/gtkfilefilter.c
++++ b/gtk/gtkfilefilter.c
+@@ -860,8 +860,10 @@
+ #endif
+ 
+ #ifdef GDK_WINDOWING_ANDROID
+-void _gtk_file_filter_store_types_in_list (GtkFileFilter *filter, jobject list)
++/* Returns whether every rule was a type: Android has no way to filter by name. */
++gboolean _gtk_file_filter_store_types_in_list (GtkFileFilter *filter, jobject list)
+ {
++  gboolean only_types = TRUE;
+   JNIEnv *env = gdk_android_get_env ();
+   (*env)->PushLocalFrame (env, 2);
+ 
+@@ -893,11 +895,13 @@
+         case FILTER_RULE_PATTERN:
+         default:
+           // unsupported
++          only_types = FALSE;
+           break;
+        }
+     }
+ 
+   (*env)->PopLocalFrame (env, NULL);
++  return only_types;
+ }
+ #endif
+ 
+--- a/gtk/gtkfilefilterprivate.h
++++ b/gtk/gtkfilefilterprivate.h
+@@ -40,7 +40,7 @@
+ #endif
+ 
+ #ifdef GDK_WINDOWING_ANDROID
+-void _gtk_file_filter_store_types_in_list (GtkFileFilter *filter, jobject list);
++gboolean _gtk_file_filter_store_types_in_list (GtkFileFilter *filter, jobject list);
+ #endif
+ 
+ G_END_DECLS
