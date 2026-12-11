@@ -1299,18 +1299,24 @@ mod tests {
     #[test]
     fn relative_locations_stay_unresolved_without_the_playlists_path() {
         // On Android a playlist that another app provides has only a name.
-        let document = concat!(
-            "<playlist version='1' xmlns='http://xspf.org/ns/0/'><trackList>",
-            "<track><location>Song.flac</location></track>",
-            "<track><location>file:///music/Absolute.flac</location></track>",
-            "</trackList></playlist>"
+        // A file URL is absolute only with a drive on Windows.
+        let (absolute, path) = if cfg!(windows) {
+            ("file:///C:/music/Absolute.flac", r"C:\music\Absolute.flac")
+        } else {
+            ("file:///music/Absolute.flac", "/music/Absolute.flac")
+        };
+        let document = format!(
+            "<playlist version='1' xmlns='http://xspf.org/ns/0/'><trackList>\
+             <track><location>Song.flac</location></track>\
+             <track><location>{absolute}</location></track>\
+             </trackList></playlist>"
         );
         let imported =
             read_xspf(document.as_bytes(), Path::new("Mix.xspf")).expect("parse a named playlist");
         let tracks = imported.tracks;
         assert_eq!(tracks.len(), 2);
         assert!(tracks[0].file_path.is_empty());
-        assert_eq!(tracks[1].file_path, "/music/Absolute.flac");
+        assert_eq!(Path::new(&tracks[1].file_path), Path::new(path));
     }
 
     #[test]
