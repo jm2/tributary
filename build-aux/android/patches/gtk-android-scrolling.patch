@@ -1,0 +1,257 @@
+gdk/android: scroll with the touchpad, and fix the mouse wheel's direction
+
+Android sends a two-finger touchpad swipe as a fake finger that drags with no
+button pressed (MotionEvent.CLASSIFICATION_TWO_FINGER_SWIPE, API 34). GDK passed
+that on as plain pointer motion, so the hover highlight moved and nothing
+scrolled. Send hold and smooth scroll events instead. The fake finger already
+follows the user's scroll direction setting and moves by the distance the
+content should, so GtkScrolledWindow's 2.5x factor is skipped on Android.
+
+AXIS_VSCROLL is positive for up and GDK's delta is positive for down, so the
+mouse wheel was reversed.
+
+diff --git a/gdk/android/gdkandroiddevice-private.h b/gdk/android/gdkandroiddevice-private.h
+index 035b555..4c3c772 100644
+--- a/gdk/android/gdkandroiddevice-private.h
++++ b/gdk/android/gdkandroiddevice-private.h
+@@ -38,6 +38,11 @@ struct _GdkAndroidDevice
+   GdkModifierType last_mods;
+   GdkAndroidSurface *last;
+   gfloat last_x, last_y;
++
++  // two-finger touchpad swipe in progress, and where its fake finger was last
++  gboolean swipe_active;
++  gboolean swipe_moved;
++  gfloat swipe_x, swipe_y;
+ };
+ 
+ void gdk_android_device_maybe_update_surface (GdkAndroidDevice *self, GdkAndroidSurface *new_surface, GdkModifierType new_mods, guint32 timestamp, gfloat x, gfloat y);
+diff --git a/gdk/android/gdkandroidevents.c b/gdk/android/gdkandroidevents.c
+index deab53c..f4d7e90 100644
+--- a/gdk/android/gdkandroidevents.c
++++ b/gdk/android/gdkandroidevents.c
+@@ -145,6 +145,101 @@ gdk_android_events_emit_button_press (gint32 mask, guint32 state, guint button,
+   gdk_android_seat_consume_event (display, ev);
+ }
+ 
++// MotionEvent.CLASSIFICATION_TWO_FINGER_SWIPE, sent since Android 14
++#define GDK_ANDROID_CLASSIFICATION_TWO_FINGER_SWIPE (3)
++
++static void
++gdk_android_events_emit_swipe_hold (GdkAndroidSurface *surface, GdkDevice *dev,
++                                    guint32 time, GdkModifierType mods,
++                                    GdkTouchpadGesturePhase phase,
++                                    gdouble x, gdouble y)
++{
++  GdkEvent *ev = gdk_touchpad_event_new_hold ((GdkSurface *) surface, NULL, dev,
++                                              time, mods, phase, x, y, 2);
++  gdk_android_seat_consume_event (gdk_surface_get_display ((GdkSurface *) surface), ev);
++}
++
++static void
++gdk_android_events_emit_swipe_scroll (GdkAndroidSurface *surface, GdkDevice *dev,
++                                      guint32 time, GdkModifierType mods,
++                                      gdouble dx, gdouble dy, gboolean is_stop)
++{
++  GdkEvent *ev = gdk_scroll_event_new ((GdkSurface *) surface, dev, NULL,
++                                       time, mods, dx, dy, is_stop,
++                                       GDK_SCROLL_UNIT_SURFACE,
++                                       GDK_SCROLL_RELATIVE_DIRECTION_UNKNOWN);
++  gdk_android_seat_consume_event (gdk_surface_get_display ((GdkSurface *) surface), ev);
++}
++
++// Android reports a two-finger touchpad swipe as a fake finger that drags the
++// content without any button pressed, already following the user's scroll
++// direction setting. Turn it into the hold and smooth scroll events that GTK
++// expects from a touchpad.
++static gboolean
++gdk_android_events_handle_touchpad_swipe (GdkAndroidSurface *surface,
++                                          jobject motion_event, gint32 masked_action,
++                                          GdkDevice *dev, guint32 time,
++                                          GdkModifierType mods,
++                                          gfloat x, gfloat y)
++{
++  GdkAndroidDevice *dev_impl = GDK_ANDROID_DEVICE (dev);
++
++  if (masked_action == AMOTION_EVENT_ACTION_DOWN)
++    {
++      JNIEnv *env = gdk_android_get_env ();
++      jint classification = (*env)->CallIntMethod (env, motion_event,
++                                                   gdk_android_get_java_cache ()->a_motion_event.get_classification);
++
++      dev_impl->swipe_active = classification == GDK_ANDROID_CLASSIFICATION_TWO_FINGER_SWIPE;
++      dev_impl->swipe_moved = FALSE;
++      dev_impl->swipe_x = x;
++      dev_impl->swipe_y = y;
++      if (!dev_impl->swipe_active)
++        return FALSE;
++
++      gdk_android_device_maybe_update_surface (dev_impl, surface, mods, time, x, y);
++      // resting the fingers stops kinetic scrolling
++      gdk_android_events_emit_swipe_hold (surface, dev, time, mods,
++                                          GDK_TOUCHPAD_GESTURE_PHASE_BEGIN, x, y);
++      return TRUE;
++    }
++
++  if (!dev_impl->swipe_active)
++    return FALSE;
++
++  if (masked_action == AMOTION_EVENT_ACTION_MOVE)
++    {
++      gfloat dx = dev_impl->swipe_x - x;
++      gfloat dy = dev_impl->swipe_y - y;
++
++      if (dx == 0 && dy == 0)
++        return TRUE;
++
++      if (!dev_impl->swipe_moved)
++        gdk_android_events_emit_swipe_hold (surface, dev, time, mods,
++                                            GDK_TOUCHPAD_GESTURE_PHASE_CANCEL, x, y);
++      dev_impl->swipe_moved = TRUE;
++      dev_impl->swipe_x = x;
++      dev_impl->swipe_y = y;
++      gdk_android_events_emit_swipe_scroll (surface, dev, time, mods, dx, dy, FALSE);
++      return TRUE;
++    }
++
++  if (masked_action == AMOTION_EVENT_ACTION_UP ||
++      masked_action == AMOTION_EVENT_ACTION_CANCEL)
++    {
++      dev_impl->swipe_active = FALSE;
++      if (dev_impl->swipe_moved)
++        gdk_android_events_emit_swipe_scroll (surface, dev, time, mods, 0, 0, TRUE);
++      else
++        gdk_android_events_emit_swipe_hold (surface, dev, time, mods,
++                                            GDK_TOUCHPAD_GESTURE_PHASE_END, x, y);
++      return TRUE;
++    }
++
++  return FALSE;
++}
++
+ void
+ gdk_android_events_handle_motion_event (GdkAndroidSurface *surface,
+                                         jobject            motion_event,
+@@ -205,12 +300,18 @@ gdk_android_events_handle_motion_event (GdkAndroidSurface *surface,
+       gfloat x = AMotionEvent_getX (event, 0) / surface->cfg.scale;
+       gfloat y = AMotionEvent_getY (event, 0) / surface->cfg.scale;
+ 
+-      if (masked_action == AMOTION_EVENT_ACTION_SCROLL)
++      if (gdk_android_events_handle_touchpad_swipe (surface, motion_event, masked_action,
++                                                    dev, time, mods, x, y))
++        {
++          // handled
++        }
++      else if (masked_action == AMOTION_EVENT_ACTION_SCROLL)
+         {
++          // Android counts scrolling up as positive, GDK counts it as negative
+           GdkEvent *ev = gdk_scroll_event_new ((GdkSurface *) surface, dev, NULL,
+                                                time, mods,
+                                                AMotionEvent_getAxisValue (event, AMOTION_EVENT_AXIS_HSCROLL, 0),
+-                                               AMotionEvent_getAxisValue (event, AMOTION_EVENT_AXIS_VSCROLL, 0),
++                                               -AMotionEvent_getAxisValue (event, AMOTION_EVENT_AXIS_VSCROLL, 0),
+                                                FALSE, // how am I supposed to know if the current scroll event is the last?
+                                                GDK_SCROLL_UNIT_WHEEL,
+                                                GDK_SCROLL_RELATIVE_DIRECTION_UNKNOWN);
+diff --git a/gdk/android/gdkandroidinit-private.h b/gdk/android/gdkandroidinit-private.h
+index 2679ff5..d126872 100644
+--- a/gdk/android/gdkandroidinit-private.h
++++ b/gdk/android/gdkandroidinit-private.h
+@@ -364,6 +364,11 @@ typedef struct
+     jmethodID get_device;
+   } a_input_event;
+   struct
++  {
++    jclass klass;
++    jmethodID get_classification;
++  } a_motion_event;
++  struct
+   {
+     jclass klass;
+     jmethodID get_device_from_id;
+diff --git a/gdk/android/gdkandroidinit.c b/gdk/android/gdkandroidinit.c
+index be9518d..24c8305 100644
+--- a/gdk/android/gdkandroidinit.c
++++ b/gdk/android/gdkandroidinit.c
+@@ -544,6 +544,10 @@ gdk_android_initialize (JNIEnv *env, jobject application_classloader, jobject ac
+   gdk_android_java_cache.a_input_event.klass = (*env)->NewGlobalRef (env, android_input_event);
+   POPULATE_REFCACHE_METHOD (a_input_event, get_device, "getDevice", "()Landroid/view/InputDevice;")
+ 
++  jclass android_motion_event = (*env)->FindClass (env, "android/view/MotionEvent");
++  gdk_android_java_cache.a_motion_event.klass = (*env)->NewGlobalRef (env, android_motion_event);
++  POPULATE_REFCACHE_METHOD (a_motion_event, get_classification, "getClassification", "()I")
++
+   jclass android_input_device = (*env)->FindClass (env, "android/view/InputDevice");
+   gdk_android_java_cache.a_input_device.klass = (*env)->NewGlobalRef (env, android_input_device);
+   POPULATE_STATIC_REFCACHE_METHOD (a_input_device, get_device_from_id, "getDevice", "(I)Landroid/view/InputDevice;")
+@@ -739,6 +743,7 @@ gdk_android_finalize (void)
+   (*env)->DeleteGlobalRef (env, gdk_android_java_cache.a_rect.klass);
+   (*env)->DeleteGlobalRef (env, gdk_android_java_cache.a_rectf.klass);
+   (*env)->DeleteGlobalRef (env, gdk_android_java_cache.a_input_event.klass);
++  (*env)->DeleteGlobalRef (env, gdk_android_java_cache.a_motion_event.klass);
+   (*env)->DeleteGlobalRef (env, gdk_android_java_cache.a_input_device.klass);
+   (*env)->DeleteGlobalRef (env, gdk_android_java_cache.a_motion_range.klass);
+   (*env)->DeleteGlobalRef (env, gdk_android_java_cache.a_drag_event.klass);
+diff --git a/gtk/gtkscrolledwindow.c b/gtk/gtkscrolledwindow.c
+index 369a600..e04cbec 100644
+--- a/gtk/gtkscrolledwindow.c
++++ b/gtk/gtkscrolledwindow.c
+@@ -57,6 +57,10 @@
+ 
+ #include <math.h>
+ 
++#ifdef GDK_WINDOWING_ANDROID
++#include "android/gdkandroid.h"
++#endif
++
+ /**
+  * GtkScrolledWindow:
+  *
+@@ -1203,6 +1207,18 @@ check_update_scrollbar_proximity (GtkScrolledWindow *sw,
+   return indicator_close;
+ }
+ 
++static double
++get_surface_scroll_factor (GtkScrolledWindow *sw)
++{
++#ifdef GDK_WINDOWING_ANDROID
++  /* Android reports how far the content should move, not the fingers */
++  if (GDK_IS_ANDROID_DISPLAY (gtk_widget_get_display (GTK_WIDGET (sw))))
++    return 1.0;
++#endif
++
++  return MAGIC_SCROLL_FACTOR;
++}
++
+ static double
+ get_wheel_detent_scroll_step (GtkScrolledWindow *sw,
+                               GtkOrientation     orientation)
+@@ -1402,7 +1418,7 @@ scrolled_window_scroll (GtkScrolledWindow        *scrolled_window,
+                                                    GTK_ORIENTATION_HORIZONTAL);
+         }
+       else if (scroll_unit == GDK_SCROLL_UNIT_SURFACE)
+-        delta_x *= MAGIC_SCROLL_FACTOR;
++        delta_x *= get_surface_scroll_factor (scrolled_window);
+ 
+       new_value = priv->unclamped_hadj_value + delta_x;
+       _gtk_scrolled_window_set_adjustment_value (scrolled_window, adj,
+@@ -1426,7 +1442,7 @@ scrolled_window_scroll (GtkScrolledWindow        *scrolled_window,
+                                                    GTK_ORIENTATION_VERTICAL);
+         }
+       else if (scroll_unit == GDK_SCROLL_UNIT_SURFACE)
+-        delta_y *= MAGIC_SCROLL_FACTOR;
++        delta_y *= get_surface_scroll_factor (scrolled_window);
+ 
+       new_value = priv->unclamped_vadj_value + delta_y;
+       _gtk_scrolled_window_set_adjustment_value (scrolled_window, adj,
+@@ -1537,8 +1553,8 @@ scroll_controller_decelerate (GtkEventControllerScroll *scroll,
+     }
+   else
+     {
+-      initial_vel_x *= MAGIC_SCROLL_FACTOR;
+-      initial_vel_y *= MAGIC_SCROLL_FACTOR;
++      initial_vel_x *= get_surface_scroll_factor (scrolled_window);
++      initial_vel_y *= get_surface_scroll_factor (scrolled_window);
+     }
+ 
+   gtk_scrolled_window_decelerate (scrolled_window,

@@ -610,11 +610,64 @@ jobs:
           name: tributary-x86_64-arch
           path: dist/tributary-x86_64.pkg.tar.zst
 
+  # ── Android ───────────────────────────────────────────────────────────────
+  android:
+    name: Android
+    needs: prepare
+    if: needs.prepare.outputs.dry_run != 'true'
+    uses: ./.github/workflows/android.yml
+    with:
+      ref: ${{ needs.prepare.outputs.build_ref }}
+      rust: "1.99.0" # RUST_RELEASE_TOOLCHAIN; `env` isn't available here
+
+  # The only job that sees the signing key. It runs no project or build code.
+  # Android accepts an update only if it has the same key as the installed app.
+  android-sign:
+    name: Sign Android APKs
+    needs: android
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: tributary-android-*-unsigned
+          merge-multiple: true
+
+      - name: Sign and verify
+        env:
+          ANDROID_SIGNING_KEY: ${{ secrets.ANDROID_SIGNING_KEY }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          : "${ANDROID_SIGNING_KEY:?The Android signing secrets are not set}"
+          tools="$(printf '%s\n' "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+          keystore="$RUNNER_TEMP/release.jks"
+          trap 'rm -f "$keystore"' EXIT
+          base64 --decode <<< "$ANDROID_SIGNING_KEY" > "$keystore"
+          mkdir signed
+          for arch in arm64 x64; do
+            apk="tributary-android-$arch"
+            "$tools/zipalign" -P 16 4 "$apk-unsigned.apk" "$apk-aligned.apk"
+            "$tools/apksigner" sign --ks "$keystore" --ks-key-alias "$ANDROID_KEY_ALIAS" \
+              --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD \
+              --v4-signing-enabled false --out "signed/$apk.apk" "$apk-aligned.apk"
+            "$tools/apksigner" verify --print-certs "signed/$apk.apk"
+          done
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tributary-android
+          path: signed/*.apk
+          if-no-files-found: error
+
   # ── SHA256 Checksums ───────────────────────────────────────────────────────
   checksums:
     name: SHA256 Checksums
     runs-on: ubuntu-24.04
-    needs: [prepare, flatpak, macos, windows, linux-deb, linux-rpm, linux-arch]
+    needs: [prepare, flatpak, macos, windows, linux-deb, linux-rpm, linux-arch, android-sign]
     if: needs.prepare.outputs.dry_run != 'true'
     permissions:
       contents: read
@@ -631,6 +684,8 @@ jobs:
           expected_assets=(
             'tributary-aarch64.rpm'
             'tributary-amd64.deb'
+            'tributary-android-arm64.apk'
+            'tributary-android-x64.apk'
             'tributary-arm64.deb'
             'tributary-linux-aarch64.flatpak'
             'tributary-linux-x86_64.flatpak'
@@ -646,7 +701,8 @@ jobs:
           trap 'rm -f "$release_file_list"' EXIT
           find . -type f \( -name '*.zip' -o -name '*.dmg' -o -name '*.flatpak' \
             -o -name '*.deb' -o -name '*.rpm' -o -name '*.pkg.tar.zst' \
-            -o -name '*-setup.exe' \) -print0 > "$release_file_list"
+            -o -name '*-setup.exe' -o -name 'tributary-android-arm64.apk' \
+            -o -name 'tributary-android-x64.apk' \) -print0 > "$release_file_list"
           mapfile -d '' release_files < "$release_file_list"
           if (( ${#release_files[@]} == 0 )); then
             echo 'No release artifacts were downloaded' >&2
@@ -745,4 +801,6 @@ jobs:
             release-assets/*.deb
             release-assets/*.rpm
             release-assets/*.pkg.tar.zst
+            release-assets/tributary-android-arm64.apk
+            release-assets/tributary-android-x64.apk
             release-assets/SHA256SUMS.txt

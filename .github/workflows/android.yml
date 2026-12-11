@@ -1,0 +1,77 @@
+# Builds Tributary's Android APKs, unsigned. ci.yml calls this for changes to
+# the code; release.yml calls it for the release tag, then signs the results.
+name: Android
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: "Commit to build; empty for the one that triggered the workflow"
+        type: string
+        default: ""
+      rust:
+        description: "Rust toolchain"
+        type: string
+        default: stable
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    name: APK (${{ matrix.arch }})
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    container:
+      image: fedora:45
+      volumes:
+        # The runner's Android SDK.
+        - /usr/local/lib/android/sdk:/usr/local/lib/android/sdk
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            target: aarch64-linux-android
+          - arch: x64
+            target: x86_64-linux-android
+    steps:
+      - name: Install build tools
+        run: |
+          dnf -y install --setopt=install_weak_deps=False \
+            adwaita-icon-theme appstream bison cmake curl diffutils findutils flex gcc gcc-c++ gettext git \
+            glib2-devel glslc gperf java-25-openjdk-devel libxml2 meson ninja-build patch \
+            pkgconf-pkg-config python3-packaging rsync sassc unzip which xz \
+            'perl(Archive::Tar)' 'perl(FindBin)' 'perl(Glib)' 'perl(Glib::Object::Introspection)' \
+            'perl(IPC::Run)' 'perl(JSON)' 'perl(Set::Scalar)' 'perl(Time::HiRes)' \
+            'perl(XML::LibXML)' 'perl(XML::LibXSLT)'
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: ${{ inputs.rust }}
+          targets: ${{ matrix.target }}
+
+      - name: Install the Android NDK
+        run: |
+          ndk="$(sed -n 's/^NDK_VERSION=//p' build-aux/android/build.sh)"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            "ndk;$ndk" 'platforms;android-36' 'build-tools;36.0.0'
+
+      - name: Build the APK
+        run: build-aux/android/build.sh ${{ matrix.arch }}
+
+      - name: Upload the unsigned APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tributary-android-${{ matrix.arch }}-unsigned
+          path: dist/tributary-android-${{ matrix.arch }}-unsigned.apk
+          if-no-files-found: error

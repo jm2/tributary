@@ -1,0 +1,3 @@
+<!-- Tributary's own icon, inset to fill the circle Android crops launcher icons to. -->
+<inset xmlns:android="http://schemas.android.com/apk/res/android"
+    android:drawable="@drawable/tributary" android:inset="16.6%"/>

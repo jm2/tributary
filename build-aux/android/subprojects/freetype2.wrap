@@ -1,0 +1,9 @@
+[wrap-git]
+directory = freetype
+url = https://gitlab.freedesktop.org/freetype/freetype.git
+# Without this, Fontconfig's wrap can win and follow FreeType's master.
+revision = VER-2-14-1
+depth = 1
+
+[provide]
+dependency_names = freetype2

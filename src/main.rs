@@ -64,6 +64,8 @@ mod localization_catalog {
 }
 use localization_catalog::*;
 
+#[cfg(target_os = "android")]
+mod android;
 mod architecture;
 mod audio;
 mod daap;

@@ -32,11 +32,15 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gtk::glib;
+#[cfg(not(target_os = "android"))]
+use souvlaki::MediaControls;
 use souvlaki::{
-    MediaControlEvent, MediaControls, MediaMetadata, MediaPlayback, MediaPosition, PlatformConfig,
-    SeekDirection,
+    MediaControlEvent, MediaMetadata, MediaPlayback, MediaPosition, PlatformConfig, SeekDirection,
 };
 use tracing::{debug, info, warn};
+
+#[cfg(target_os = "android")]
+use crate::android::media_controls::MediaControls;
 
 // ── Actions ─────────────────────────────────────────────────────────────
 

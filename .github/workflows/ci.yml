@@ -776,6 +776,13 @@ jobs:
           path: tributary.flatpak
           if-no-files-found: error
 
+  # ── Android build ──────────────────────────────────────────────────────────
+  build-android:
+    name: Android
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    uses: ./.github/workflows/android.yml
+
   # ── Documentation-only stand-ins ──────────────────────────────────────────
   # A matrix job skipped by a job-level `if:` reports a single check without
   # its matrix suffix, so the required per-platform contexts such as

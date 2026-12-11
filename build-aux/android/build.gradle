@@ -1,0 +1,11 @@
+
+// --- Added by build-aux/android/build.sh ---
+android {
+    // GStreamer scans a directory for plugins, so Android must unpack the libraries.
+    packaging { jniLibs { useLegacyPackaging = true } }
+}
+dependencies {
+    // rustls-platform-verifier's Java half, and the Kotlin library it needs.
+    implementation files('libs/rustls-platform-verifier.aar')
+    implementation 'org.jetbrains.kotlin:kotlin-stdlib:2.1.0'
+}

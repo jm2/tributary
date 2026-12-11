@@ -1,0 +1,9 @@
+[wrap-git]
+directory=gstreamer
+url=https://gitlab.freedesktop.org/gstreamer/gstreamer.git
+# The 1.28 branch on 2026-12-10.
+revision=e5f69a09864d1e710b75bb41bad2def63d2ea9c8
+depth=1
+
+[provide]
+dependency_names = gstreamer-1.0, gstreamer-play-1.0, gstreamer-gl-1.0

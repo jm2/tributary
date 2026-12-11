@@ -1,0 +1,53 @@
+diff --git a/subprojects/gst-plugins-bad/sys/androidmedia/gstamcaudiodec.c b/subprojects/gst-plugins-bad/sys/androidmedia/gstamcaudiodec.c
+index 935a337..5148bbc 100644
+--- a/subprojects/gst-plugins-bad/sys/androidmedia/gstamcaudiodec.c
++++ b/subprojects/gst-plugins-bad/sys/androidmedia/gstamcaudiodec.c
+@@ -1009,6 +1009,7 @@ gst_amc_audio_dec_set_format (GstAudioDecoder * decoder, GstCaps * caps)
+   }
+ 
+   self->started = TRUE;
++  self->eos_queued = FALSE;
+   self->input_caps_changed = TRUE;
+ 
+   /* Start the srcpad loop again */
+@@ -1044,6 +1045,7 @@ gst_amc_audio_dec_flush (GstAudioDecoder * decoder, gboolean hard)
+   GST_PAD_STREAM_UNLOCK (GST_AUDIO_DECODER_SRC_PAD (self));
+   GST_AUDIO_DECODER_STREAM_LOCK (self);
+   gst_amc_codec_flush (self->codec, &err);
++  self->eos_queued = FALSE;
+   if (err)
+     GST_ELEMENT_WARNING_FROM_ERROR (self, err);
+   gst_adapter_flush (self->output_adapter,
+@@ -1100,6 +1102,10 @@ gst_amc_audio_dec_handle_frame (GstAudioDecoder * decoder, GstBuffer * inbuf)
+   if (!inbuf)
+     return gst_amc_audio_dec_drain (self);
+ 
++  /* Draining on a discont leaves the codec at EOS; resume it */
++  if (self->eos_queued)
++    gst_amc_audio_dec_flush (decoder, FALSE);
++
+   timestamp = GST_BUFFER_PTS (inbuf);
+   duration = GST_BUFFER_DURATION (inbuf);
+ 
+@@ -1333,6 +1339,7 @@ gst_amc_audio_dec_drain (GstAmcAudioDec * self)
+ 
+       if (gst_amc_codec_queue_input_buffer (self->codec, idx, &buffer_info,
+               &err)) {
++        self->eos_queued = TRUE;
+         GST_DEBUG_OBJECT (self, "Waiting until codec is drained");
+         while (self->draining && self->downstream_flow_ret == GST_FLOW_OK)
+           g_cond_wait (&self->drain_cond, &self->drain_lock);
+diff --git a/subprojects/gst-plugins-bad/sys/androidmedia/gstamcaudiodec.h b/subprojects/gst-plugins-bad/sys/androidmedia/gstamcaudiodec.h
+index 04e9734..80dbee4 100644
+--- a/subprojects/gst-plugins-bad/sys/androidmedia/gstamcaudiodec.h
++++ b/subprojects/gst-plugins-bad/sys/androidmedia/gstamcaudiodec.h
+@@ -81,6 +81,9 @@ struct _GstAmcAudioDec
+   gboolean draining;
+   /* TRUE if the component is drained currently */
+   gboolean drained;
++  /* TRUE if EOS was queued and the codec not flushed since: MediaCodec
++   * discards all input until it is */
++  gboolean eos_queued;
+ 
+   GstFlowReturn downstream_flow_ret;
+ };

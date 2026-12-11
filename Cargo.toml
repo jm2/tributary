@@ -144,6 +144,12 @@ objc2-core-audio = { version = "0.3.2", default-features = false, features = ["A
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus-secret-service-keyring-store = { version = "1", default-features = false, features = ["crypto-rust"] }
 
+# src/android.rs: the Java VM, and the certificate verifier reqwest uses.
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.22"
+libc = "0.2"
+rustls-platform-verifier = "0.7.1"
+
 # Stable filesystem IDs for removable/network library-root safety.
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["fs"] }
