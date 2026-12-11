@@ -21,6 +21,8 @@ jobs:
   apk:
     name: APK (${{ matrix.arch }})
     runs-on: ubuntu-24.04
+    # A hung download or build fails here instead of at the 6-hour ceiling.
+    timeout-minutes: 60
     permissions:
       contents: read
     container:
@@ -30,6 +32,8 @@ jobs:
         - /usr/local/lib/android/sdk:/usr/local/lib/android/sdk
     env:
       ANDROID_HOME: /usr/local/lib/android/sdk
+      # release.yml signs with the same version.
+      BUILD_TOOLS: "36.0.0"
     strategy:
       fail-fast: false
       matrix:
@@ -64,7 +68,7 @@ jobs:
         run: |
           ndk="$(sed -n 's/^NDK_VERSION=//p' build-aux/android/build.sh)"
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
-            "ndk;$ndk" 'platforms;android-36' 'build-tools;36.0.0'
+            "ndk;$ndk" 'platforms;android-36' "build-tools;$BUILD_TOOLS"
 
       - name: Build the APK
         run: build-aux/android/build.sh ${{ matrix.arch }}
@@ -75,3 +79,5 @@ jobs:
           name: tributary-android-${{ matrix.arch }}-unsigned
           path: dist/tributary-android-${{ matrix.arch }}-unsigned.apk
           if-no-files-found: error
+          # Long enough for the release's signing job to be re-run.
+          retention-days: 7

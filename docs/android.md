@@ -7,8 +7,7 @@ on Google Play. The README covers installing and using it; this page is for main
 ## How it's built
 
 `build-aux/android/build.sh arm64` (or `x64`) writes `dist/tributary-android-arm64-unsigned.apk`.
-It needs the packages and the Android SDK that `.github/workflows/android.yml` installs, and takes
-about 15 minutes on four cores the first time.
+It needs the packages and the Android SDK that `.github/workflows/android.yml` installs.
 
 There are no prebuilt GTK libraries for Android, so the script builds GLib, GTK, libadwaita and
 GStreamer from source with [Pixiewood](https://github.com/sp1ritCS/gtk-android-builder), then
@@ -25,7 +24,9 @@ Tributary as a shared library that GTK's Android runtime loads.
 The code for Android is in `src/android.rs` and `src/android/`.
 
 CI builds both APKs for every change to the code, and the release workflow signs them. Nothing
-runs them, so try a release on a device or in an emulator.
+runs them, so try a release on a device or in an emulator. Add `Android / APK (arm64)` and
+`Android / APK (x64)` to the required status checks of the `main` ruleset, beside the other
+platforms' builds. For documentation-only changes, `ci.yml` reports both names without building.
 
 Library versions are pinned in `pixiewood.xml` and `subprojects/`. The build warns about each one
 that's older than in the Windows or macOS download at the last release. Nothing watches OpenSSL,
@@ -45,16 +46,69 @@ keytool -genkeypair -keystore tributary-release.jks -alias tributary \
   -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=Tributary"
 ```
 
-Then set four repository secrets. Each command after the first asks for its value:
+The release workflow's `Sign Android APKs` job is the only one that reads the key. It gets it
+from the `android-release` environment, which only workflow runs on `main` or a `v*` tag can use,
+so workflows on other branches and pull requests can't read it. A release runs on its tag, and a
+manual run on the branch or tag it's started from. Create the environment before the next
+release (a run that names a missing environment creates one without these rules; the first
+command below then adds them):
 
 ```bash
-base64 -w0 tributary-release.jks | gh secret set ANDROID_SIGNING_KEY --repo jm2/tributary
-gh secret set ANDROID_KEY_ALIAS --repo jm2/tributary          # tributary
-gh secret set ANDROID_KEYSTORE_PASSWORD --repo jm2/tributary
-gh secret set ANDROID_KEY_PASSWORD --repo jm2/tributary       # the same password
+gh api -X PUT repos/jm2/tributary/environments/android-release \
+  -F 'deployment_branch_policy[protected_branches]=false' \
+  -F 'deployment_branch_policy[custom_branch_policies]=true'
+gh api -X POST repos/jm2/tributary/environments/android-release/deployment-branch-policies \
+  -f name=main -f type=branch
+gh api -X POST repos/jm2/tributary/environments/android-release/deployment-branch-policies \
+  -f name='v*' -f type=tag
 ```
 
-Without them the release workflow's signing job fails, and no platform's downloads are published.
+Anybody who can push a workflow to `main` or under a `v*` tag can still reach the key, so limit
+who can create `v*` tags with a tag ruleset.
+
+Then set the environment's four secrets. Each command after the first asks for its value:
+
+```bash
+base64 -w0 tributary-release.jks | gh secret set ANDROID_SIGNING_KEY --env android-release --repo jm2/tributary
+gh secret set ANDROID_KEY_ALIAS --env android-release --repo jm2/tributary          # tributary
+gh secret set ANDROID_KEYSTORE_PASSWORD --env android-release --repo jm2/tributary
+gh secret set ANDROID_KEY_PASSWORD --env android-release --repo jm2/tributary       # the same password
+```
+
+Don't also keep them as repository secrets, which a workflow on any branch can read:
+`gh secret list --repo jm2/tributary` shows those, and `gh secret delete <name> --repo jm2/tributary`
+removes one.
+
+A different keystore with a valid key would publish APKs that no installed copy accepts as an
+update, so the signing job also compares each APK's certificate with the
+`ANDROID_SIGNING_CERT_SHA256` repository variable and fails if it's missing or different. Set it
+from the key (`keytool` asks for the keystore password), and put the same value under
+[Checking a download](#checking-a-download):
+
+```bash
+fingerprint=$(keytool -exportcert -keystore tributary-release.jks -alias tributary | sha256sum | cut -d' ' -f1)
+gh variable set ANDROID_SIGNING_CERT_SHA256 --repo jm2/tributary --body "$fingerprint"
+```
+
+### If the signing job fails
+
+No platform's downloads are published until `Sign Android APKs` succeeds: the checksums job, which
+the publishing jobs wait for, needs every platform's build, Android's signing included. Until the environment, its secrets and the variable all
+exist, **every release stops there**. To recover, set what's missing, open the release's run under
+Actions, and choose **Re-run failed jobs**, which re-runs the signing job and the jobs that need
+it. The signing job takes the unsigned APKs that the run built, which are kept for 7 days, so re-run
+it within that time.
+
+## Checking a download
+
+Every release APK is signed with the same certificate, whose SHA-256 fingerprint is:
+
+    (not published yet: it's added here with the first signed release)
+
+`apksigner verify --print-certs tributary-android-arm64.apk`, from the build tools in the Android
+SDK, prints it on the `certificate SHA-256 digest` line. Android itself refuses an update signed
+with any other certificate. Release APKs also carry a build-provenance attestation, which
+`gh attestation verify <file> --repo jm2/tributary` checks.
 
 ## Where it differs from the desktop
 

@@ -191,11 +191,13 @@ newer APK over the old one to keep your library.
 - Tags can't be edited, because Android lets Tributary only read your music files. ALAC and WMA
   files don't play.
 
-[Tributary on Android](docs/android.md) explains these limits and how to build the APK.
+[Tributary on Android](docs/android.md) explains these limits and how to build the APK, and
+[lists the signing certificate's fingerprint](docs/android.md#checking-a-download) for checking a
+download.
 
 ### Other Platforms
 
-Pre-built packages for Linux (Flatpak, .deb, .rpm), macOS (.dmg), and Windows (.exe installer, .zip) are also available on the [Releases](https://github.com/jm2/tributary/releases) page.
+Pre-built packages for Linux (Flatpak, .deb, .rpm), macOS (.dmg), Windows (.exe installer, .zip), and Android (.apk) are also available on the [Releases](https://github.com/jm2/tributary/releases) page.
 The `.deb` and `.rpm` packages need GTK 4.16+ and libadwaita 1.6+; the `.deb` is built on Debian
 unstable and declares the glibc version it needs. Release assets published after 0.6.2 carry a
 GitHub build-provenance attestation, which `gh attestation verify <file> --repo jm2/tributary`
