@@ -5,6 +5,7 @@ usage: notices.py <repository> <build tree> <Meson build folder> <libraries> <as
 
 The Windows and macOS bundles do the same; docs/release-component-policy.md has
 the rules."""
+import json
 import re
 import shutil
 import subprocess
@@ -36,6 +37,29 @@ denied = [entry[0].lower() for entry in entries("forbidden-bundled-components.tx
 if bad := [name for name in names if any(token in name.lower() for token in denied)]:
     sys.exit(f"components that docs/release-component-policy.md forbids: {bad}")
 
+
+
+# Nothing else watches the versions pinned here, so compare them with the
+# Windows and macOS downloads' at the last release.
+def project(name):
+    """MSYS2's glib2 and libogg are glib and ogg here."""
+    return re.sub(r"^lib|\d+$", "", name)
+
+
+def numbers(version):
+    return tuple(map(int, re.findall(r"\d+", version.partition("-")[0])))
+
+
+other = {}
+for _, name, version in entries("bundled-versions.txt"):
+    other[project(name)] = max(other.get(project(name), version), version, key=numbers)
+info = json.loads((build / "meson-info/intro-projectinfo.json").read_text())
+for component in info["subprojects"]:
+    newest = other.get(project(component["name"]))
+    if newest and numbers(component["version"]) < numbers(newest):
+        print(f"::warning::{component['name']} {component['version']} is older than"
+              f" the {newest} in the Windows or macOS download")
+
 licenses = assets / "licenses"
 shutil.rmtree(licenses, ignore_errors=True)
 shutil.copytree(packaging / "licenses", licenses / "common")
@@ -59,8 +83,9 @@ def add(name, source, folder):
     notices += f"\n{name}\n  Source: {source}\n  License files: {listed}\n"
 
 
+# Components bring wrap files for their own dependencies.
 wraps = {}
-for file in (tree / "subprojects").glob("*.wrap"):
+for file in (tree / "subprojects").rglob("*.wrap"):
     wrap = ConfigParser(interpolation=None)
     wrap.read(file)
     if wrap.has_section("wrap-file"):

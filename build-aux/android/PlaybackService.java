@@ -5,9 +5,14 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.ServiceInfo;
+import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
+import android.media.AudioManager;
 import android.media.MediaMetadata;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
@@ -21,7 +26,8 @@ import android.util.Log;
  * Keeps the process running, and its network up, while music plays with the
  * window hidden or the screen locked: without a foreground service Android
  * freezes the process and cuts its network. Also publishes the track to the
- * lock screen and forwards its buttons. Driven by src/android/media_controls.rs.
+ * lock screen and forwards its buttons, and pauses for calls, for other apps'
+ * sound and when headphones are unplugged. Driven by src/android/media_controls.rs.
  */
 public final class PlaybackService extends Service {
     private static final String TAG = "tributary";
@@ -54,6 +60,17 @@ public final class PlaybackService extends Service {
 
     private MediaSession session;
     private PowerManager.WakeLock wakeLock;
+    private AudioManager audio;
+    private AudioFocusRequest focus;
+    private boolean wasPlaying;
+    /** Paused for something short, such as a call, after which to play again. */
+    private boolean interrupted;
+
+    private final BroadcastReceiver headphonesUnplugged = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            onAction(ACTION_PAUSE, 0);
+        }
+    };
 
     /** Called from the GTK thread. A negative duration means a live stream. */
     public static void update(Context app, String title, String artist, String album,
@@ -95,8 +112,29 @@ public final class PlaybackService extends Service {
             @Override public void onStop() { onAction(ACTION_STOP, 0); }
             @Override public void onSeekTo(long position) { onAction(ACTION_SEEK, position); }
         });
+        audio = getSystemService(AudioManager.class);
+        focus = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                .setAudioAttributes(new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build())
+                .setOnAudioFocusChangeListener(this::onFocusChange, MAIN)
+                .build();
+        registerReceiver(headphonesUnplugged, new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY));
         running = this;
         starting = false;
+    }
+
+    /** Android lowers the volume by itself for sounds that music may play under. */
+    private void onFocusChange(int change) {
+        if (change == AudioManager.AUDIOFOCUS_GAIN) {
+            if (interrupted) {
+                onAction(ACTION_PLAY, 0);
+            }
+        } else if (change != AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
+            interrupted = state == PLAYING && change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT;
+            onAction(ACTION_PAUSE, 0);
+        }
     }
 
     @Override
@@ -116,6 +154,15 @@ public final class PlaybackService extends Service {
         } else {
             wakeLock.release();
         }
+        if (playing && !wasPlaying) {
+            interrupted = false;
+            if (audio.requestAudioFocus(focus) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+                onAction(ACTION_PAUSE, 0);  // during a call
+            }
+        } else if (!playing && !interrupted) {
+            audio.abandonAudioFocusRequest(focus);
+        }
+        wasPlaying = playing;
         if (state == STOPPED) {
             stopForeground(STOP_FOREGROUND_REMOVE);
             stopSelf();
@@ -160,6 +207,8 @@ public final class PlaybackService extends Service {
     @Override
     public void onDestroy() {
         running = null;
+        unregisterReceiver(headphonesUnplugged);
+        audio.abandonAudioFocusRequest(focus);
         wakeLock.release();
         session.release();
         Log.i(TAG, "PlaybackService stopped");

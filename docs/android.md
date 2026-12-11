@@ -25,10 +25,12 @@ Tributary as a shared library that GTK's Android runtime loads.
 The code for Android is in `src/android.rs` and `src/android/`.
 
 CI builds both APKs for every change to the code, and the release workflow signs them. Nothing
-runs them, so try a release on a device or in an emulator. The workflow that watches for library
-updates covers the Windows and macOS downloads only: check the versions pinned here, OpenSSL and
-GStreamer first, before each release. After moving a pin, delete `target/android`, build both
-types, and drop the patches that the new version includes.
+runs them, so try a release on a device or in an emulator.
+
+Library versions are pinned in `pixiewood.xml` and `subprojects/`. The build warns about each one
+that's older than in the Windows or macOS download at the last release. Nothing watches OpenSSL,
+which handles HTTPS streams, so check it before each release. After moving a pin, delete
+`target/android`, build both types, and drop the patches that the new version includes.
 
 ## Signing
 

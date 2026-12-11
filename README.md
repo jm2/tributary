@@ -76,7 +76,7 @@ Tributary provides a unified interface for managing and streaming music from mul
 | Window position persistence | ✅ |
 | Windows 11 Snap Layout support | ✅ |
 | Linux and macOS file associations | ✅ |
-| Cross-platform: Linux, macOS, Windows | ✅ |
+| Cross-platform: Linux, macOS, Windows, Android | ✅ |
 | Light & dark mode | ✅ Automatic (libadwaita) |
 
 Last.fm scrobbling isn't available yet. Release builds don't include Last.fm application
@@ -128,6 +128,7 @@ registry seam in detail.
 | Linux | x86_64, aarch64 | Flatpak, `.deb`, `.rpm` (both architectures); Arch package (x86_64 only) |
 | Windows | x86_64, aarch64 | Installer (`.exe`) and `.zip` |
 | macOS | Apple Silicon (aarch64) only | `.dmg` |
+| Android 12 or newer | arm64, x64 | `.apk` |
 
 - **Intel Macs are not supported.** There is no x86_64 macOS build, so the `.dmg` does not run on
   Intel Macs.
@@ -173,6 +174,24 @@ Tributary is available via [winget](https://learn.microsoft.com/en-us/windows/pa
 ```powershell
 winget install jm2.Tributary
 ```
+
+### Android
+
+Download `tributary-android-arm64.apk` from the
+[Releases](https://github.com/jm2/tributary/releases) page and open it. Android asks you to allow
+installs from your browser or file manager first. Use `tributary-android-x64.apk` on devices with
+an Intel or AMD processor. Tributary isn't on Google Play and doesn't update itself: install a
+newer APK over the old one to keep your library.
+
+- On first launch Tributary asks for access to your music and scans the `Music` folder. Add other
+  folders under **Preferences**; they must be in the device's storage or on a card.
+- Playback continues in the background and with the screen locked. The Back button puts Tributary
+  in the background, and swiping it away quits.
+- Downloaded server tracks go to `Download/Tributary Downloads`.
+- Tags can't be edited, because Android lets Tributary only read your music files. ALAC and WMA
+  files don't play.
+
+[Tributary on Android](docs/android.md) explains these limits and how to build the APK.
 
 ### Other Platforms
 
@@ -495,6 +514,7 @@ src/
 ├── main.rs                 # Application entry point (GTK + tokio bootstrap)
 ├── lib.rs                  # Library surface for the tributary crate
 ├── platform_runtime.rs     # Early runtime setup for self-contained Windows/macOS builds
+├── android.rs, android/    # Android startup, storage access, Back button, media controls
 ├── panic_reporting.rs      # Content-free panic diagnostics
 ├── discovery.rs            # mDNS + UDP zero-config server discovery
 ├── download.rs             # Offline downloads of remote tracks into a library folder
@@ -590,6 +610,7 @@ scripts/
 └── build-windows.ps1       # Windows DLL bundler + Inno Setup
 
 build-aux/
+├── android/                # Android APK build (see docs/android.md)
 ├── arch/PKGBUILD           # Arch Linux package definition
 ├── flatpak/                # Flatpak manifest and vendored source generator
 ├── inno/tributary.iss      # Windows Inno Setup installer script
@@ -635,7 +656,8 @@ When Tributary first indexes a library folder, it writes a small hidden file nam
 after a remount or a reauthorization, and tell an unplugged or replaced drive apart from a folder
 that is really empty, so it doesn't forget your ratings, play counts, and playlist entries by
 mistake. Leave the file in place and don't copy it into another library folder. If it is removed
-or replaced, Tributary asks before trusting that folder's contents again.
+or replaced, Tributary asks before trusting that folder's contents again. On Android the file is in
+Tributary's own folder instead, because apps can't create it beside your music.
 
 A folder that Tributary cannot write to, and that has no `.tributary-root-id` yet (for example a
 read-only network share), can't be added: its tracks don't appear in the library. Add it once

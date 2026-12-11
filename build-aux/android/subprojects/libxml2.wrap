@@ -1,0 +1,9 @@
+[wrap-file]
+directory = libxml2-2.15.4
+source_url = https://download.gnome.org/sources/libxml2/2.15/libxml2-2.15.4.tar.xz
+source_filename = libxml2-2.15.4.tar.xz
+source_hash = 98087fd181d9070724f3fbc65c7377db03038eb92bd882374daff44940138821
+wrapdb_version = 2.15.4-1
+
+[provide]
+dependency_names = libxml-2.0
