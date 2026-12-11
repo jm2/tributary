@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Merged by Gradle into the manifest Pixiewood generates. -->
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
   <uses-permission android:name="android.permission.INTERNET"/>
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
   <!-- src/android/storage.rs: music in shared storage, read-only. -->
@@ -10,7 +10,8 @@
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>
   <uses-permission android:name="android.permission.WAKE_LOCK"/>
-  <application>
+  <!-- The library refers to files that a backup doesn't include. -->
+  <application android:allowBackup="false" tools:replace="android:allowBackup">
     <service android:name="io.github.jm2.tributary.PlaybackService"
         android:foregroundServiceType="mediaPlayback" android:exported="false"/>
   </application>

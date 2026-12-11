@@ -28,7 +28,7 @@
   <build target="tributary">
     <architectures><arch>@ARCH@</arch></architectures>
     <configure-options>
-      <!-- Only what playback needs from GStreamer; see docs/android-exploration.md. -->
+      <!-- Only what playback needs from GStreamer. -->
       <option>-Dgstreamer-full:libav=disabled</option>
       <option>-Dgstreamer-full:ugly=disabled</option>
       <option>-Dgstreamer-full:devtools=disabled</option>
@@ -63,6 +63,10 @@
       <!-- souphttpsrc: libsoup's introspection pulls gobject-introspection,
            which needs Python headers for the Android target. -->
       <option>-Dgst-plugins-good:soup=enabled</option>
+      <!-- HLS radio. GStreamer only looks for an installed OpenSSL by itself. -->
+      <option>-Dgst-plugins-good:adaptivedemux2=enabled</option>
+      <option>-Dgst-plugins-good:hls-crypto=openssl</option>
+      <option>-Dforce_fallback_for=openssl</option>
       <option>-Dlibsoup:introspection=disabled</option>
       <option>-Dlibsoup:vapi=disabled</option>
       <option>-Dlibsoup:docs=disabled</option>

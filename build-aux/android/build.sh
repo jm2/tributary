@@ -73,6 +73,7 @@ install -D "$repo/data/icons/hicolor/512x512/apps/io.github.jm2.tributary.png" a
 # GTK has only about 150 icons built in. Android draws its own pointers.
 mkdir -p app/src/main/assets/share/icons/Adwaita
 rsync -a --delete --exclude cursors --exclude icon-theme.cache /usr/share/icons/Adwaita/ app/src/main/assets/share/icons/Adwaita/
+python3 "$src/notices.py" "$repo" "$work" "$work/.pixiewood/bin-$cpu" "$work/$libraries" app/src/main/assets
 verifier=app/libs/rustls-platform-verifier.aar
 [ -e "$verifier" ] || curl -fsSL --create-dirs -o "$verifier" "https://github.com/rustls/rustls-platform-verifier/raw/maven-archive/android-release-support/maven/org/rustls/rustls-platform-verifier/$VERIFIER_VERSION/rustls-platform-verifier-$VERIFIER_VERSION.aar"
 echo "$VERIFIER_SHA256  $verifier" | sha256sum -c --quiet

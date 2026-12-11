@@ -3,7 +3,8 @@
 
 GStreamer turns on every plugin it can find, and on Android that pulls in
 libraries that don't build. Meson can't change that default for one
-subproject, so name every feature.
+subproject, so name every feature. notices.py checks that the result matches
+build-aux/packaging/bundled-gstreamer-plugins.txt.
 
 usage: gst-options.py <GStreamer source>"""
 import re
@@ -11,14 +12,13 @@ import sys
 
 ALLOW = {
     "gst-plugins-base": {"playback", "typefind", "audioconvert", "audioresample", "volume",
-                         "app", "ogg", "opus", "vorbis", "tremor", "gio", "gio-typefinder",
-                         "audiotestsrc", "pbtypes", "rawparse", "tcp",
+                         "app", "ogg", "opus", "vorbis",
                          # androidmedia (MediaCodec: MP3, AAC) won't configure without GstGL.
                          "gl"},
     "gst-plugins-good": {"equalizer", "level", "flac", "soup", "isomp4", "audioparsers",
-                         "wavparse", "wavenc", "apetag", "id3demux", "icydemux", "autodetect",
-                         "audiofx", "replaygain", "debugutils"},
-    "gst-plugins-bad": {"opensles", "androidmedia", "gl"},
+                         "wavparse", "apetag", "id3demux", "icydemux", "autodetect",
+                         "replaygain", "adaptivedemux2", "matroska"},
+    "gst-plugins-bad": {"opensles", "androidmedia", "gl", "aiff", "mpegtsdemux"},
     "gstreamer": set(),
 }
 # Not plugins: these keep their defaults.
