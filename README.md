@@ -621,7 +621,8 @@ copy only, never a move, so the originals stay in your library.
 
 In a narrow window, the playback controls move to the bottom, the sidebar opens with the button in
 the header bar, and the browser shows one pane at a time above two-line track rows. With a
-touchscreen, one tap plays a track there, and a long press opens its menu.
+touchscreen, one tap plays a track there, and a long press opens its menu. Playlists have the same
+menu on a long press as on a right-click, in windows of any width.
 
 To show cover art in the Album pane, set **Album artwork** under Preferences → Browser Views to
 Small, Medium, or Large. Artwork comes from the tracks' embedded tags or, for server libraries,

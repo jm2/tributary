@@ -434,34 +434,32 @@ pub fn build_sidebar(
             action_btn.set_action_target_value(Some(&sidebar_button_action_target(None)));
             action_btn.set_action_name(Some("sidebar-row.invoke"));
 
-            // Per-row right-click gesture.
+            // Per-row context menu, on a right-click or a long press.
             //
-            // The gesture is attached to row_box (not the ListView) because
+            // The gestures are attached to row_box (not the ListView) because
             // header rows are non-selectable, which means a ListView-level
             // handler that resolves the target via `selection.selected()`
             // can never see the "Playlists" header.  Per-row gestures sidestep
             // that entirely: they resolve the target via `list_item.position()`,
             // which tracks the current binding even for non-selectable rows.
-            let gesture = gtk::GestureClick::new();
-            gesture.set_button(3);
             let store_for_gesture = store_for_setup.clone();
             let tx_for_gesture = tx_for_setup.clone();
             let list_item_for_gesture = list_item.clone();
             let row_box_for_gesture = row_box.clone();
-            gesture.connect_pressed(move |_, _n_press, x, y| {
+            let open_menu = Rc::new(move |x: f64, y: f64| -> bool {
                 let pos = list_item_for_gesture.position();
                 let Some(item) = store_for_gesture.item(pos) else {
-                    return;
+                    return false;
                 };
                 let Some(src) = item.downcast_ref::<SourceObject>() else {
-                    return;
+                    return false;
                 };
 
                 let playlist_kind = src.playlist_kind();
                 let is_playlist = src.is_playlist();
                 let is_playlist_header = src.is_playlist_header();
                 if !is_playlist && !is_playlist_header {
-                    return;
+                    return false;
                 }
 
                 let tx = tx_for_gesture.clone();
@@ -568,7 +566,7 @@ pub fn build_sidebar(
                     // Pull mirrors deliberately have no ordinary rename,
                     // export, delete, or smart-rule action. Record E adds
                     // their dedicated synchronization/recovery actions.
-                    return;
+                    return false;
                 }
 
                 let popover = context_menu::popover_from_menu_model(
@@ -579,6 +577,25 @@ pub fn build_sidebar(
                 #[allow(clippy::cast_possible_truncation)]
                 popover.set_pointing_to(Some(&gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
                 popover.popup();
+                true
+            });
+
+            let gesture = gtk::GestureClick::new();
+            gesture.set_button(3);
+            gesture.connect_pressed({
+                let open_menu = Rc::clone(&open_menu);
+                move |_, _n_press, x, y| {
+                    open_menu(x, y);
+                }
+            });
+            row_box.add_controller(gesture);
+
+            let gesture = gtk::GestureLongPress::builder().touch_only(true).build();
+            gesture.connect_pressed(move |gesture, x, y| {
+                if open_menu(x, y) {
+                    // Lifting the finger must not open the playlist as well.
+                    gesture.set_state(gtk::EventSequenceState::Claimed);
+                }
             });
             row_box.add_controller(gesture);
 

@@ -16,7 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Layout for narrow windows** — When the window is narrow, the playback controls move to a bar at
   the bottom, then the sidebar slides in over the track list, and in the narrowest windows the
   browser shows one pane at a time and each track takes two lines. With a touchscreen, one tap
-  plays a track there, and a long press opens its menu.
+  plays a track there, and a long press opens its menu. A long press also opens a playlist's menu
+  in windows of any width.
 
 ### Changed
 
