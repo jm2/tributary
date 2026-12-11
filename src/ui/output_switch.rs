@@ -362,6 +362,7 @@ pub fn setup_output_selector(
     rt_handle: &tokio::runtime::Handle,
     source_registry: &crate::source_registry::SourceRegistry,
     lastfm_playback: &crate::lastfm::playback_coordinator::LastFmPlaybackCoordinatorBinding,
+    app_config: &Rc<RefCell<super::preferences::AppConfig>>,
 ) {
     let active_output = active_output.clone();
     let parked_local = parked_local.clone();
@@ -372,6 +373,7 @@ pub fn setup_output_selector(
     let output_button = output_button.clone();
     let source_registry = source_registry.clone();
     let lastfm_playback = lastfm_playback.clone();
+    let app_config = app_config.clone();
     // Real runtime handle for embedded media servers used by remote outputs.
     let rt_handle = rt_handle.clone();
 
@@ -430,7 +432,8 @@ pub fn setup_output_selector(
                     event_sender.clone(),
                     volume_scale.value(),
                 )
-                .with_runtime(rt_handle.clone());
+                .with_runtime(rt_handle.clone())
+                .with_http_port(app_config.borrow().cast_http_port());
                 OutputActivation::Remote(Box::new(output))
             }
             OutputTarget::AirPlay { host, port } => {

@@ -819,6 +819,19 @@ re-add the same host and port with the exclusive-control box checked; the existi
 upgraded in place. If that output is currently selected, select its row again so the confirmed
 mode takes effect.
 
+Chromecast devices fetch audio by connecting back to Tributary, on a port it picks each time. If
+your firewall blocks incoming connections, turn on **Use a Fixed Port** under Chromecast in
+Preferences and allow that port from your local network. With firewalld, for example:
+
+```bash
+sudo firewall-cmd --permanent --zone=<your-lan-zone> --add-port=8090/tcp
+sudo firewall-cmd --reload
+```
+
+If the port is busy when casting starts, Tributary logs a warning and uses a free port instead,
+which the firewall will block. Pick a port nothing else uses and allow that one. A port change
+takes effect the next time you switch to a Chromecast device from another output.
+
 The volume slider is shared across outputs that support application volume; MPD keeps its own
 volume. Packaged Windows and macOS builds follow changes to the system default audio device.
 

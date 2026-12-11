@@ -3008,6 +3008,7 @@ pub(crate) fn build_window(
             &rt_handle,
             &source_registry,
             &lastfm_playback,
+            &app_config,
         );
     }
 
