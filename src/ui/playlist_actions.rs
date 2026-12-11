@@ -856,7 +856,7 @@ fn handle_import_playlist(
                     return;
                 }
             };
-            let Some(path) = file.path() else {
+            let Some(path) = crate::paths::picked_path(&file) else {
                 show_playlist_alert(
                     &win,
                     rust_i18n::t!("playlist_io.import_local_path_heading").as_ref(),
@@ -1059,7 +1059,7 @@ fn handle_export_playlist(
                     return;
                 }
             };
-            let Some(path) = file.path() else {
+            let Some(path) = crate::paths::picked_path(&file) else {
                 show_playlist_alert(
                     &win,
                     rust_i18n::t!("playlist_io.export_local_path_heading").as_ref(),

@@ -42,3 +42,19 @@ pub fn cache_dir() -> Option<std::path::PathBuf> {
     }
     dirs::cache_dir()
 }
+
+/// Resolve the user's music directory: the platform's, or else `~/Music`.
+pub fn music_dir() -> Option<std::path::PathBuf> {
+    #[cfg(target_os = "android")]
+    return crate::android::storage::music_dir();
+    #[cfg(not(target_os = "android"))]
+    dirs::audio_dir().or_else(|| dirs::home_dir().map(|home| home.join("Music")))
+}
+
+/// The local path of a file or folder picked in a dialog, if it has one.
+pub fn picked_path(file: &gtk::gio::File) -> Option<std::path::PathBuf> {
+    #[cfg(target_os = "android")]
+    return crate::android::storage::local_path(file);
+    #[cfg(not(target_os = "android"))]
+    gtk::prelude::FileExt::path(file)
+}

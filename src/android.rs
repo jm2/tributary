@@ -13,9 +13,11 @@ use std::sync::atomic::{AtomicPtr, Ordering};
 
 use gtk::gio::{self, prelude::*};
 use gtk::glib;
-use jni::{jni_sig, jni_str, sys};
+use jni::objects::{JObject, JValue};
+use jni::{jni_sig, jni_str, sys, Env, JavaVM};
 
 pub mod media_controls;
+pub mod storage;
 pub mod window;
 
 static JAVA_VM: AtomicPtr<sys::JavaVM> = AtomicPtr::new(std::ptr::null_mut());
@@ -185,16 +187,16 @@ fn connect_java() -> Result<(), String> {
     }
     JAVA_VM.store(vm, Ordering::Release);
     // SAFETY: the VM that hosts this process.
-    let vm = unsafe { jni::JavaVM::from_raw(vm) };
+    let vm = unsafe { JavaVM::from_raw(vm) };
     vm.attach_current_thread(|env| -> jni::errors::Result<()> {
-        let app = env
-            .call_static_method(
-                jni_str!("android/app/ActivityThread"),
-                jni_str!("currentApplication"),
-                jni_sig!("()Landroid/app/Application;"),
-                &[],
-            )?
-            .l()?;
+        let app = application(env)?;
+        // Creates the app's folder on each memory card, for `storage`.
+        env.call_method(
+            &app,
+            jni_str!("getExternalFilesDirs"),
+            jni_sig!("(Ljava/lang/String;)[Ljava/io/File;"),
+            &[JValue::Object(&JObject::null())],
+        )?;
         let loader = env
             .call_method(
                 &app,
@@ -209,6 +211,32 @@ fn connect_java() -> Result<(), String> {
         rustls_platform_verifier::android::init_with_env(env, app)
     })
     .map_err(|error| error.to_string())
+}
+
+fn application<'local>(env: &mut Env<'local>) -> jni::errors::Result<JObject<'local>> {
+    env.call_static_method(
+        jni_str!("android/app/ActivityThread"),
+        jni_str!("currentApplication"),
+        jni_sig!("()Landroid/app/Application;"),
+        &[],
+    )?
+    .l()
+}
+
+/// Call Java, with the running `Application` object.
+fn with_java<T, E: From<jni::errors::Error>>(
+    call: impl FnOnce(&mut Env<'_>, &JObject<'_>) -> Result<T, E>,
+) -> Result<T, E> {
+    let vm = JAVA_VM.load(Ordering::Acquire);
+    if vm.is_null() {
+        return Err(jni::errors::Error::UninitializedJavaVM.into());
+    }
+    // SAFETY: the live VM of this process, stored by `connect_java`.
+    let vm = unsafe { JavaVM::from_raw(vm) };
+    vm.attach_current_thread(|env| {
+        let app = application(env)?;
+        call(env, &app)
+    })
 }
 
 /// Give GStreamer HTTPS: load GLib's OpenSSL module and hand it Android's

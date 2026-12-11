@@ -1918,6 +1918,9 @@ const ROOT_IDENTITY_FILE: &str = ".tributary-root-id";
 const ROOT_IDENTITY_PREFIX: &str = "marker:v1:";
 
 fn root_identity_path(root: &Path) -> PathBuf {
+    #[cfg(target_os = "android")]
+    return crate::android::storage::root_identity_path(root, ROOT_IDENTITY_FILE);
+    #[cfg(not(target_os = "android"))]
     root.join(ROOT_IDENTITY_FILE)
 }
 
@@ -2035,6 +2038,10 @@ fn create_root_marker_with_identity(
     }
 
     let path = root_identity_path(root);
+    #[cfg(target_os = "android")]
+    if let Some(folder) = path.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -2404,7 +2411,7 @@ where
     F: FnMut(&Path) -> std::io::Result<String>,
     G: FnMut(&Path) -> std::io::Result<u64>,
 {
-    if !root.is_dir() {
+    if !root_is_available(&root) {
         return RootScan {
             errors: vec![format!(
                 "library root does not exist or is not a directory: {}",
@@ -6831,8 +6838,19 @@ enum RootPresence {
     Present { boundary: u64, marked: bool },
 }
 
+/// Whether the files below `root` can be seen. Without its permission Android
+/// shows apps a music folder with nothing in it, and it can withdraw the
+/// permission from apps that go unused, so treat the folder as missing then.
+fn root_is_available(root: &Path) -> bool {
+    #[cfg(target_os = "android")]
+    if !crate::android::storage::can_read(root) {
+        return false;
+    }
+    root.is_dir()
+}
+
 fn probe_root_presence(root: &Path) -> RootPresence {
-    if !root.is_dir() {
+    if !root_is_available(root) {
         return RootPresence::Missing;
     }
     match filesystem_boundary_id(root) {
@@ -6894,7 +6912,7 @@ impl DirectoryWatcher {
             if self.watched_directories.contains(dir) {
                 continue;
             }
-            if !dir.is_dir() {
+            if !root_is_available(dir) {
                 warn!(dir = %dir.display(), "Library folder does not exist — skipping watch");
                 continue;
             }

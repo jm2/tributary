@@ -360,7 +360,7 @@ fn default_visible_columns() -> Vec<String> {
 /// field); paths a user has explicitly configured are preserved verbatim even
 /// if they later go missing.
 fn default_library_paths() -> Vec<String> {
-    match dirs::audio_dir().or_else(|| dirs::home_dir().map(|h| h.join("Music"))) {
+    match crate::paths::music_dir() {
         Some(dir) if dir.is_dir() => vec![dir.to_string_lossy().to_string()],
         _ => Vec::new(),
     }
@@ -1184,7 +1184,7 @@ fn choose_library_folder(
         Some(parent),
         None::<&gtk::gio::Cancellable>,
         move |result| {
-            let Some(path) = result.ok().and_then(|folder| folder.path()) else {
+            let Some(path) = result.ok().as_ref().and_then(crate::paths::picked_path) else {
                 return;
             };
             let Some(path) = path.to_str() else {
@@ -1194,6 +1194,8 @@ fn choose_library_folder(
             if !add_library_path(&config, path) {
                 return;
             }
+            #[cfg(target_os = "android")]
+            crate::android::storage::request_access(&parent_for_result, false);
             // A group only appends rows, so Add Folder… moves back below
             // the new folder, keeping the focus it had.
             group.remove(&add_row);
@@ -1616,7 +1618,8 @@ fn downloads_group(
                 Some(&parent),
                 None::<&gtk::gio::Cancellable>,
                 move |result| {
-                    let Some(path) = result.ok().and_then(|folder| folder.path()) else {
+                    let Some(path) = result.ok().as_ref().and_then(crate::paths::picked_path)
+                    else {
                         return;
                     };
                     let Some(path) = path.to_str() else {
@@ -1937,7 +1940,7 @@ fn reauthorization_destination(
     old_path: &str,
     folder: &gtk::gio::File,
 ) -> Option<String> {
-    let Some(path) = folder.path() else {
+    let Some(path) = crate::paths::picked_path(folder) else {
         present_reauthorization_error(parent, None, old_path, None);
         return None;
     };

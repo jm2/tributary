@@ -8,10 +8,10 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use jni::objects::{JClass, JObject, JValue};
-use jni::{jni_sig, jni_str, sys, Env, JavaVM, NativeMethod};
+use jni::{jni_sig, jni_str, sys, Env, NativeMethod};
 use souvlaki::{MediaControlEvent, MediaMetadata, MediaPlayback, MediaPosition, PlatformConfig};
 
-use super::{gst_android_get_application_class_loader, gst_android_get_java_vm};
+use super::gst_android_get_application_class_loader;
 
 type Handler = Box<dyn Fn(MediaControlEvent) + Send>;
 static HANDLER: Mutex<Option<Handler>> = Mutex::new(None);
@@ -92,22 +92,8 @@ impl MediaControls {
         };
         let position = progress.map_or(0, |MediaPosition(at)| millis(at));
         let duration = self.duration.map_or(-1, millis);
-        let vm = gst_android_get_java_vm();
-        if vm.is_null() {
-            return Err(Error("no Java VM".to_owned()));
-        }
-        // SAFETY: the live VM of this process, stored by `connect_java`.
-        let vm = unsafe { JavaVM::from_raw(vm.cast()) };
-        vm.attach_current_thread(|env| -> Result<(), Error> {
+        super::with_java(|env, app| -> Result<(), Error> {
             let service = service_class(env)?;
-            let app = env
-                .call_static_method(
-                    jni_str!("android/app/ActivityThread"),
-                    jni_str!("currentApplication"),
-                    jni_sig!("()Landroid/app/Application;"),
-                    &[],
-                )?
-                .l()?;
             let title = env.new_string(&self.title)?;
             let artist = env.new_string(&self.artist)?;
             let album = env.new_string(&self.album)?;
@@ -118,7 +104,7 @@ impl MediaControls {
                     "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JJI)V"
                 ),
                 &[
-                    JValue::Object(&app),
+                    JValue::Object(app),
                     JValue::Object(&title),
                     JValue::Object(&artist),
                     JValue::Object(&album),

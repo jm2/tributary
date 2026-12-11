@@ -26,12 +26,20 @@ pub fn set_up(
     window: &adw::ApplicationWindow,
     split: &adw::OverlaySplitView,
 ) {
+    super::storage::set_up(window);
+
     let split = split.clone();
     window.connect_close_request(move |window| {
         if QUITTING.get() {
             return glib::Propagation::Proceed;
         }
-        if split.shows_sidebar() {
+        // An open menu holds the focus.
+        let menu = gtk::prelude::GtkWindowExt::focus(window)
+            .and_then(|focus| focus.ancestor(gtk::Popover::static_type()))
+            .and_downcast::<gtk::Popover>();
+        if let Some(menu) = menu {
+            menu.popdown();
+        } else if split.shows_sidebar() {
             split.set_show_sidebar(false);
         } else {
             window.minimize();

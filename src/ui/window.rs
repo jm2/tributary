@@ -2285,6 +2285,8 @@ pub(crate) fn build_window(
                         warn!(category = %error, "Last.fm database attachment failed");
                     }
                 }
+                #[cfg(target_os = "android")]
+                crate::android::storage::access_decided().await;
                 let services = crate::local::engine::LibraryEngineServices::new(
                     engine_playlist_sidebar_refresh,
                     playlist_sidebar_refresh_rx,

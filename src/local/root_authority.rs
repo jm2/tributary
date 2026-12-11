@@ -2026,7 +2026,7 @@ impl RootAuthorityLease {
         let boundary = boundary_identity(&opened_root.root.file)?;
         let mount_generation = root_mount_generation(&opened_root.root.file)?;
         let marker_file = open_marker(&resolved_root, &opened_root.root.file)?;
-        ensure_boundary(boundary, &marker_file)?;
+        ensure_marker_boundary(boundary, &marker_file)?;
         validate_marker_file(&marker_file, &expected_marker)?;
         let marker_handle = RetainedObject::new(marker_file)?;
 
@@ -2177,7 +2177,7 @@ impl RootAuthorityLease {
     pub(super) fn validate(&self) -> io::Result<()> {
         self.root_handle.validate_live()?;
         self.marker_handle.validate_live()?;
-        ensure_boundary(self.boundary, &self.marker_handle.file)?;
+        ensure_marker_boundary(self.boundary, &self.marker_handle.file)?;
         #[cfg(windows)]
         validate_retained_objects(&self.root_ancestors)?;
         if self.resolved_root != self.root
@@ -2209,7 +2209,7 @@ impl RootAuthorityLease {
         compare_object_chains(&self.root_ancestors, &current_root.ancestors)?;
 
         let current_marker_file = open_marker(&self.resolved_root, &current_root.root.file)?;
-        ensure_boundary(self.boundary, &current_marker_file)?;
+        ensure_marker_boundary(self.boundary, &current_marker_file)?;
         validate_marker_file(&current_marker_file, &self.expected_marker)?;
         let current_marker = RetainedObject::new(current_marker_file)?;
         if current_marker.identity != self.marker_handle.identity {
@@ -2979,7 +2979,31 @@ fn open_configured_root(
     Err(unsupported_platform())
 }
 
-#[cfg(unix)]
+/// The marker belongs to the same filesystem as the root. Android mounts each
+/// app's own folder separately, so there its path alone says so.
+fn ensure_marker_boundary(expected: BoundaryIdentity, marker: &File) -> io::Result<()> {
+    if cfg!(target_os = "android") {
+        return Ok(());
+    }
+    ensure_boundary(expected, marker)
+}
+
+/// Android keeps the marker outside the root, so there's no handle to open it
+/// through.
+#[cfg(target_os = "android")]
+fn open_marker(root: &Path, _root_file: &File) -> io::Result<File> {
+    use rustix::fs::{Mode, OFlags};
+
+    let descriptor = rustix::fs::open(
+        crate::android::storage::root_identity_path(root, ROOT_IDENTITY_FILE),
+        OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK,
+        Mode::empty(),
+    )
+    .map_err(io::Error::from)?;
+    Ok(File::from(descriptor))
+}
+
+#[cfg(all(unix, not(target_os = "android")))]
 fn open_marker(_root: &Path, root_file: &File) -> io::Result<File> {
     use rustix::fs::{Mode, OFlags};
 
