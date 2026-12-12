@@ -64,6 +64,8 @@ mod localization_catalog {
 }
 use localization_catalog::*;
 
+#[cfg(target_os = "android")]
+mod android;
 mod architecture;
 mod audio;
 mod daap;
@@ -128,6 +130,8 @@ fn dispatch_application_quit<W, CloseWindow, QuitApplication>(
 }
 
 fn request_application_quit(app: &adw::Application) {
+    #[cfg(target_os = "android")]
+    android::window::allow_close();
     dispatch_application_quit(
         select_existing_window(app.active_window(), app.windows()),
         |window| window.close(),
@@ -317,8 +321,11 @@ fn main() {
     // ── Tokio Runtime (background thread) ────────────────────────────
     // GTK owns the main thread.  We run tokio on a dedicated thread
     // and keep a handle for spawning async tasks from signal handlers.
+    let mut runtime = tokio::runtime::Builder::new_multi_thread();
+    #[cfg(target_os = "android")]
+    runtime.on_thread_start(android::attach_thread);
     let rt = Arc::new(
-        tokio::runtime::Builder::new_multi_thread()
+        runtime
             .enable_all()
             .build()
             .expect("Failed to create tokio runtime"),
@@ -536,6 +543,10 @@ fn main() {
 
     // Run the GTK main loop.  This blocks until the last window closes.
     let exit_code = app.run();
+    // GTK ends an Android app itself, on the thread Android requires.
+    #[cfg(target_os = "android")]
+    let _ = exit_code;
+    #[cfg(not(target_os = "android"))]
     std::process::exit(exit_code.into());
 }
 

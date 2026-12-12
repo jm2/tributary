@@ -9,14 +9,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Android** — Tributary now runs on phones, and on computers and tablets in Android's desktop
+  mode. Releases include one APK for ARM64 and x86-64 devices with Android 12 or newer. It
+  plays the music on the device, music servers and internet radio, keeps playing in the background
+  and with the screen locked, and shows playback controls in the notification area. Tags can't be
+  edited, and ALAC and WMA files don't play.
 - **Fixed port for Chromecast** — Preferences can set a fixed port for the connection Chromecast
   devices make to Tributary to fetch audio, so a firewall needs only one rule to allow them. By
   default Tributary still picks a free port each time. If the fixed port is in use, Tributary falls
   back to a free one. (#483)
+- **Layout for narrow windows** — When the window is narrow, the playback controls move to a bar at
+  the bottom, then the sidebar slides in over the track list, and in the narrowest windows the
+  browser shows one pane at a time and each track takes two lines. With a touchscreen, one tap
+  plays a track there, and a long press opens its menu. A long press also opens a playlist's menu
+  in windows of any width.
 
 ### Changed
 
 - **Maintenance** — Routine dependency updates, including file watching, mDNS discovery and TLS.
+
+### Fixed
+
+- **Folders without a path** — Choosing a library or download folder that has no local path, such
+  as one a network location provides, now says why it can't be used instead of doing nothing.
 
 ## [0.7.6] — 2026-12-07
 

@@ -1,0 +1,9 @@
+[wrap-file]
+directory = nghttp2-1.71.0
+source_url = https://github.com/nghttp2/nghttp2/releases/download/v1.71.0/nghttp2-1.71.0.tar.xz
+source_filename = nghttp2-1.71.0.tar.xz
+source_hash = c0f55121d88650e4b9227aec28cebaf664d2417ca60fe70be0f8d38829f52116
+patch_directory = nghttp2
+
+[provide]
+dependency_names = libnghttp2

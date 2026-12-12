@@ -1,0 +1,31 @@
+GTK: finish an Android activity that got no window.
+
+Android may start a second activity for an app that's already running, for example to
+open a file, or from the launcher after the installer's "Open" button. An application
+with one window presents that one instead, and the new activity covered it, blank.
+Applies to 98775b2981. Not sent upstream.
+
+--- a/gdk/android/glue/java/org/gtk/android/ToplevelActivity.java
++++ b/gdk/android/glue/java/org/gtk/android/ToplevelActivity.java
+@@ -485,8 +485,11 @@
+ 			}
+ 
+ 			if (nativeIdentifier == 0)
+-				Logger.getLogger("Toplevel").log(Level.SEVERE, "Call to activate did not spawn a new window");
++				Logger.getLogger("Toplevel").log(Level.WARNING, "Call to activate did not spawn a new window");
+ 		});
++		// The application used a window it already has, so this activity would stay blank.
++		if (nativeIdentifier == 0)
++			finish();
+ 	}
+ 
+ 	@Keep
+@@ -543,7 +546,7 @@
+ 
+ 	@Override
+ 	protected void onDestroy() {
+-		if (isFinishing()) // TODO: investigate possibility unconditionally running this
++		if (isFinishing() && this.nativeIdentifier != 0) // TODO: investigate possibility unconditionally running this
+ 			GlibContext.runOnMain(this::notifyDestroy);
+ 		super.onDestroy();
+ 	}

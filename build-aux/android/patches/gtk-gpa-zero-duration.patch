@@ -1,0 +1,23 @@
+gtk/svg: skip transitions with no duration
+
+A transition without gpa:transition-duration parses as duration 0, which
+create_transition() asserts against. GTK's own audio-volume-high-symbolic and
+audio-volume-low-symbolic icons ship that way.
+
+diff --git a/gtk/svg/gtksvggpa.c b/gtk/svg/gtksvggpa.c
+index f9fa94a..102469b 100644
+--- a/gtk/svg/gtksvggpa.c
++++ b/gtk/svg/gtksvggpa.c
+@@ -880,6 +880,12 @@ create_transitions (SvgElement    *shape,
+                     GpaEasing      easing,
+                     double         origin)
+ {
++  /* A transition with no gpa:transition-duration parses as duration 0,
++   * which create_transition() asserts against. audio-volume-{high,low}-symbolic
++   * ship that way; treat it as no transition. */
++  if (duration <= 0)
++    return;
++
+   switch (type)
+     {
+     case GPA_TRANSITION_NONE:

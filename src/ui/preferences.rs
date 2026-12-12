@@ -360,7 +360,7 @@ fn default_visible_columns() -> Vec<String> {
 /// field); paths a user has explicitly configured are preserved verbatim even
 /// if they later go missing.
 fn default_library_paths() -> Vec<String> {
-    match dirs::audio_dir().or_else(|| dirs::home_dir().map(|h| h.join("Music"))) {
+    match crate::paths::music_dir() {
         Some(dir) if dir.is_dir() => vec![dir.to_string_lossy().to_string()],
         _ => Vec::new(),
     }
@@ -1184,7 +1184,11 @@ fn choose_library_folder(
         Some(parent),
         None::<&gtk::gio::Cancellable>,
         move |result| {
-            let Some(path) = result.ok().and_then(|folder| folder.path()) else {
+            let Ok(folder) = result else {
+                return;
+            };
+            let Some(path) = crate::paths::picked_path(&folder) else {
+                present_folder_without_path(&parent_for_result);
                 return;
             };
             let Some(path) = path.to_str() else {
@@ -1194,6 +1198,8 @@ fn choose_library_folder(
             if !add_library_path(&config, path) {
                 return;
             }
+            #[cfg(target_os = "android")]
+            crate::android::storage::request_access(&parent_for_result, false);
             // A group only appends rows, so Add Folder… moves back below
             // the new folder, keeping the focus it had.
             group.remove(&add_row);
@@ -1612,11 +1618,16 @@ fn downloads_group(
                 .modal(true)
                 .build();
             let (config, saves, row) = (config.clone(), saves.clone(), row.clone());
+            let parent_for_dialog = parent.clone();
             dialog.select_folder(
                 Some(&parent),
                 None::<&gtk::gio::Cancellable>,
                 move |result| {
-                    let Some(path) = result.ok().and_then(|folder| folder.path()) else {
+                    let Ok(folder) = result else {
+                        return;
+                    };
+                    let Some(path) = crate::paths::picked_path(&folder) else {
+                        present_folder_without_path(&parent_for_dialog);
                         return;
                     };
                     let Some(path) = path.to_str() else {
@@ -1937,7 +1948,7 @@ fn reauthorization_destination(
     old_path: &str,
     folder: &gtk::gio::File,
 ) -> Option<String> {
-    let Some(path) = folder.path() else {
+    let Some(path) = crate::paths::picked_path(folder) else {
         present_reauthorization_error(parent, None, old_path, None);
         return None;
     };
@@ -2086,6 +2097,17 @@ fn remove_library_folder(
     group.set_description(Some(
         rust_i18n::t!("preferences.library_restart_hint").as_ref(),
     ));
+}
+
+/// Tell the user that the folder they chose has no path, such as one another
+/// app or a network location provides, so it can't be used.
+fn present_folder_without_path(parent: &adw::ApplicationWindow) {
+    let alert = adw::AlertDialog::builder()
+        .heading(rust_i18n::t!("preferences.folder_without_path_heading").as_ref())
+        .body(rust_i18n::t!("preferences.folder_without_path_body").as_ref())
+        .build();
+    alert.add_response("ok", rust_i18n::t!("dialogs.ok").as_ref());
+    alert.present(Some(parent));
 }
 
 fn present_reauthorization_error(

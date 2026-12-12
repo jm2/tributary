@@ -776,6 +776,13 @@ jobs:
           path: tributary.flatpak
           if-no-files-found: error
 
+  # ── Android build ──────────────────────────────────────────────────────────
+  build-android:
+    name: Android
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    uses: ./.github/workflows/android.yml
+
   # ── Documentation-only stand-ins ──────────────────────────────────────────
   # A matrix job skipped by a job-level `if:` reports a single check without
   # its matrix suffix, so the required per-platform contexts such as
@@ -795,6 +802,8 @@ jobs:
           - macOS (aarch64)
           - Windows (x86_64)
           - Windows (aarch64)
+          - Android / APK (arm64)
+          - Android / APK (x64)
     steps:
       - name: Report the skipped native build
         run: echo "Only documentation changed; the native build and tests were skipped."

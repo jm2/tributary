@@ -1,0 +1,20 @@
+soup: find libsoup on Android
+
+Android packages shared libraries without versioned SONAMEs, so the plugin's
+dlopen() of libsoup-3.0.so.0 failed and HTTP streams didn't play.
+
+diff --git a/subprojects/gst-plugins-good/ext/soup/gstsouploader.c b/subprojects/gst-plugins-good/ext/soup/gstsouploader.c
+index b213dd1..1188a57 100644
+--- a/subprojects/gst-plugins-good/ext/soup/gstsouploader.c
++++ b/subprojects/gst-plugins-good/ext/soup/gstsouploader.c
+@@ -41,6 +41,10 @@ GST_DEBUG_CATEGORY (gst_soup_debug);
+ #ifdef __APPLE__
+ #define LIBSOUP_3_SONAME "libsoup-3.0.0.dylib"
+ #define LIBSOUP_2_SONAME "libsoup-2.4.1.dylib"
++#elif defined(__ANDROID__)
++/* Android packages shared libraries without versioned SONAMEs. */
++#define LIBSOUP_3_SONAME "libsoup-3.0.so"
++#define LIBSOUP_2_SONAME "libsoup-2.4.so"
+ #else
+ #define LIBSOUP_3_SONAME "libsoup-3.0.so.0"
+ #define LIBSOUP_2_SONAME "libsoup-2.4.so.1"

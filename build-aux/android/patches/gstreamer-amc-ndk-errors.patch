@@ -1,0 +1,48 @@
+amc/ndk: report the NDK's dequeue failures as errors
+
+The NDK's dequeue calls return media_status_t failures, such as
+AMEDIA_ERROR_UNKNOWN (-10000), not Java's MediaCodec codes, and callers took
+them for unknown info codes instead of failing.
+
+Upstream fixed this differently in df435f82 ("androidmedia: handle NDK
+MediaCodec dequeue errors"), on main only. Drop this patch once the pinned
+GStreamer has it.
+
+diff --git a/subprojects/gst-plugins-bad/sys/androidmedia/ndk/gstamc-codec-ndk.c b/subprojects/gst-plugins-bad/sys/androidmedia/ndk/gstamc-codec-ndk.c
+index d8840a7..7b3f6d3 100644
+--- a/subprojects/gst-plugins-bad/sys/androidmedia/ndk/gstamc-codec-ndk.c
++++ b/subprojects/gst-plugins-bad/sys/androidmedia/ndk/gstamc-codec-ndk.c
+@@ -469,8 +469,13 @@ gst_amc_codec_ndk_dequeue_input_buffer (GstAmcCodec * codec, gint64 timeoutUs,
+ 
+   ret = a_media_codec.dequeue_input_buffer (codec->ndk_media_codec, timeoutUs);
+ 
+-  /* AMediaCodec's error code is the same as Java's MediaCodec, thus no
+-   * translation is required. */
++  /* The INFO_* codes match Java's MediaCodec, but failures are media_status_t
++   * values (AMEDIA_ERROR_UNKNOWN is -10000). Callers only know G_MININT. */
++  if (ret < 0 && ret != AMEDIACODEC_INFO_TRY_AGAIN_LATER) {
++    g_set_error (err, GST_LIBRARY_ERROR, GST_LIBRARY_ERROR_FAILED,
++        "Failed to dequeue input buffer: %d", ret);
++    return G_MININT;
++  }
+ 
+   return ret;
+ }
+@@ -490,10 +495,14 @@ gst_amc_codec_ndk_dequeue_output_buffer (GstAmcCodec * codec,
+   if (ret == AMEDIACODEC_INFO_OUTPUT_BUFFERS_CHANGED) {
+     return gst_amc_codec_ndk_dequeue_output_buffer (codec, info, timeoutUs,
+         err);
+-  } else if (ret < 0) {
+-    /* AMediaCodec's error code is the same as Java's MediaCodec, thus no
+-     * translation is required. */
++  } else if (ret == AMEDIACODEC_INFO_TRY_AGAIN_LATER
++      || ret == AMEDIACODEC_INFO_OUTPUT_FORMAT_CHANGED) {
+     return ret;
++  } else if (ret < 0) {
++    /* See gst_amc_codec_ndk_dequeue_input_buffer() */
++    g_set_error (err, GST_LIBRARY_ERROR, GST_LIBRARY_ERROR_FAILED,
++        "Failed to dequeue output buffer: %d", ret);
++    return G_MININT;
+   }
+ 
+   info->flags = a_info.flags;

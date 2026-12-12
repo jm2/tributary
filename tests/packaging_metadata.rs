@@ -10,6 +10,7 @@ const CI_WORKFLOW: &str = include_str!("../.github/workflows/ci.yml");
 const RUST_TOOLCHAIN_MANIFEST: &str = include_str!("../.github/rust-toolchain.toml");
 const DEPENDABOT_CONFIG: &str = include_str!("../.github/dependabot.yml");
 const DEPENDABOT_AUTOMERGE: &str = include_str!("../.github/workflows/dependabot-automerge.yml");
+const ANDROID_WORKFLOW: &str = include_str!("../.github/workflows/android.yml");
 const RELEASE_WORKFLOW: &str = include_str!("../.github/workflows/release.yml");
 const FUZZ_WORKFLOW: &str = include_str!("../.github/workflows/fuzz.yml");
 const SECURITY_AUDIT_WORKFLOW: &str = include_str!("../.github/workflows/security-audit.yml");
@@ -352,6 +353,7 @@ fn assert_release_asset_set(checksums: &str) {
         [
             "tributary-aarch64.rpm",
             "tributary-amd64.deb",
+            "tributary-android.apk",
             "tributary-arm64.deb",
             "tributary-linux-aarch64.flatpak",
             "tributary-linux-x86_64.flatpak",
@@ -2016,6 +2018,7 @@ fn hosted_ai_reviewer_remains_decommissioned() {
     assert_eq!(
         workflows,
         [
+            "android.yml",
             "bundled-libraries.yml",
             "ci.yml",
             "dependabot-automerge.yml",
@@ -2175,6 +2178,7 @@ fn ci_runs_windows_tests_natively_on_both_architectures() {
 #[test]
 fn ci_documentation_only_changes_still_report_every_platform_check() {
     let jobs = ci_jobs();
+    let android = android_workflow();
     let fail_open_gate = "${{ !cancelled() && needs.changes.outputs.code != 'false' }}";
     let mut expanded_matrix_names = Vec::new();
     for (id, job) in &jobs {
@@ -2186,15 +2190,32 @@ fn ci_documentation_only_changes_still_report_every_platform_check() {
                 "{id} must skip only for documentation-only changes and run if detection fails"
             );
         }
-        let Some(include) = job["strategy"]["matrix"]["include"].as_sequence() else {
-            continue;
+        // A called workflow's jobs report as "<caller's name> / <job's name>",
+        // and GitHub uses the job ID when the caller has no name.
+        let (called, prefix): (Vec<&serde_yaml::Value>, String) = match job["uses"].as_str() {
+            Some("./.github/workflows/android.yml") => (
+                android["jobs"]
+                    .as_mapping()
+                    .expect("android.yml jobs must be a mapping")
+                    .values()
+                    .collect(),
+                format!("{} / ", job["name"].as_str().unwrap_or(id)),
+            ),
+            Some(other) => panic!("{id} calls {other}, whose checks this test doesn't know"),
+            None => (vec![job], String::new()),
         };
-        let name = job["name"].as_str().expect("matrix jobs must be named");
-        for entry in include {
-            let arch = entry["arch"]
-                .as_str()
-                .expect("matrix entries must name an arch");
-            expanded_matrix_names.push(name.replace("${{ matrix.arch }}", arch));
+        for job in called {
+            let Some(include) = job["strategy"]["matrix"]["include"].as_sequence() else {
+                continue;
+            };
+            let name = job["name"].as_str().expect("matrix jobs must be named");
+            for entry in include {
+                let arch = entry["arch"]
+                    .as_str()
+                    .expect("matrix entries must name an arch");
+                let name = name.replace("${{ matrix.arch }}", arch);
+                expanded_matrix_names.push(format!("{prefix}{name}"));
+            }
         }
     }
 
@@ -2253,6 +2274,9 @@ fn workflow_actions_are_pinned_to_full_commit_shas() {
                 continue;
             };
             let reference = action.split('#').next().unwrap_or_default().trim();
+            if reference.starts_with("./") {
+                continue; // a workflow of this same commit
+            }
             let (name, revision) = reference
                 .rsplit_once('@')
                 .unwrap_or_else(|| panic!("{workflow}: `{reference}` must name a revision"));
@@ -2281,6 +2305,19 @@ fn workflow_actions_are_pinned_to_full_commit_shas() {
 
 fn release_workflow() -> serde_yaml::Value {
     serde_yaml::from_str(RELEASE_WORKFLOW).expect("release.yml must parse")
+}
+
+fn android_workflow() -> serde_yaml::Value {
+    serde_yaml::from_str(ANDROID_WORKFLOW).expect("android.yml must parse")
+}
+
+fn step_named<'a>(job: &'a serde_yaml::Value, name: &str) -> &'a serde_yaml::Value {
+    job["steps"]
+        .as_sequence()
+        .into_iter()
+        .flatten()
+        .find(|step| step["name"].as_str() == Some(name))
+        .unwrap_or_else(|| panic!("no step is named {name:?}"))
 }
 
 fn workflow_steps(workflow: &serde_yaml::Value) -> impl Iterator<Item = &serde_yaml::Value> {
@@ -2337,6 +2374,249 @@ fn release_builds_use_one_exact_stable_toolchain() {
             "every rustup-based release build must install the pinned toolchain"
         );
     }
+    assert_eq!(
+        (
+            workflow["jobs"]["prepare"]["outputs"]["rust"].as_str(),
+            workflow["jobs"]["android"]["with"]["rust"].as_str(),
+        ),
+        (
+            Some("${{ env.RUST_RELEASE_TOOLCHAIN }}"),
+            Some("${{ needs.prepare.outputs.rust }}"),
+        ),
+        "the Android build must get the pinned toolchain as well"
+    );
+}
+
+#[test]
+fn android_build_installs_the_toolchain_its_caller_names() {
+    let android = android_workflow();
+    assert_eq!(
+        android["on"]["workflow_call"]["inputs"]["rust"]["type"].as_str(),
+        Some("string"),
+        "android.yml must take the Rust toolchain as an input"
+    );
+    let installs: Vec<_> = workflow_steps(&android)
+        .filter(|step| {
+            step["uses"]
+                .as_str()
+                .is_some_and(|uses| uses.starts_with("dtolnay/rust-toolchain@"))
+        })
+        .collect();
+    assert_eq!(installs.len(), 1, "android.yml installs Rust once");
+    assert_eq!(
+        installs[0]["with"]["toolchain"].as_str(),
+        Some("${{ inputs.rust }}"),
+        "the Android build must install the toolchain that release.yml pins"
+    );
+}
+
+#[test]
+fn releases_sign_one_apk_with_every_architecture() {
+    let android = android_workflow();
+    let universal = &android["jobs"]["universal"];
+    assert_eq!(
+        universal["needs"].as_str(),
+        Some("apk"),
+        "the universal APK must wait for every architecture's build"
+    );
+    assert!(
+        universal["timeout-minutes"].as_u64().is_some(),
+        "a hung merge must not hold a runner for six hours"
+    );
+    let merge = step_named(universal, "Merge the APKs")["run"]
+        .as_str()
+        .unwrap_or_default();
+    let architectures = android["jobs"]["apk"]["strategy"]["matrix"]["include"]
+        .as_sequence()
+        .expect("android.yml must build a matrix of architectures");
+    for entry in architectures {
+        let arch = entry["arch"]
+            .as_str()
+            .expect("matrix entries must name an arch");
+        assert!(
+            merge.contains(&format!("dist/tributary-android-{arch}-unsigned.apk")),
+            "the universal APK must hold the {arch} libraries"
+        );
+    }
+    let upload = step_named(universal, "Upload the unsigned APK");
+    assert_eq!(
+        upload["with"]["name"].as_str(),
+        Some("tributary-android-unsigned")
+    );
+
+    let release = release_workflow();
+    let download = release["jobs"]["android-sign"]["steps"]
+        .as_sequence()
+        .into_iter()
+        .flatten()
+        .find(|step| {
+            step["uses"]
+                .as_str()
+                .is_some_and(|uses| uses.starts_with("actions/download-artifact@"))
+        })
+        .expect("the signing job must download the unsigned APK");
+    assert_eq!(
+        download["with"]["name"].as_str(),
+        Some("tributary-android-unsigned"),
+        "releases must sign the APK that holds every architecture"
+    );
+}
+
+#[test]
+fn android_builds_are_bounded_and_signed_with_the_build_tools_they_use() {
+    let android = android_workflow();
+    let apk = &android["jobs"]["apk"];
+    assert!(
+        apk["timeout-minutes"].as_u64().is_some(),
+        "a hung Android build must not hold a runner for six hours"
+    );
+    let upload = step_named(apk, "Upload the unsigned APK");
+    assert!(
+        matches!(upload["with"]["retention-days"].as_u64(), Some(3..=14)),
+        "unsigned APKs from every change must expire soon, but not before the signing job can be re-run"
+    );
+
+    let release = release_workflow();
+    let sign = &release["jobs"]["android-sign"];
+    let version = apk["env"]["BUILD_TOOLS"]
+        .as_str()
+        .expect("android.yml must pin BUILD_TOOLS");
+    assert!(
+        version.split('.').count() == 3
+            && version.split('.').all(|part| part.parse::<u32>().is_ok()),
+        "BUILD_TOOLS must name one exact version: {version}"
+    );
+    assert_eq!(
+        sign["env"]["BUILD_TOOLS"].as_str(),
+        Some(version),
+        "the signing job must use the build tools the APKs are built with"
+    );
+    let install = step_named(apk, "Install the Android NDK")["run"]
+        .as_str()
+        .unwrap_or_default();
+    let script = step_named(sign, "Sign and verify")["run"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        install.contains("\"build-tools;$BUILD_TOOLS\"")
+            && script.contains("tools=\"$ANDROID_HOME/build-tools/$BUILD_TOOLS\"")
+            && !script.contains("sort -V"),
+        "both jobs must use the pinned build tools, not the newest on the runner"
+    );
+}
+
+/// Every string in a YAML tree, keys included, lower-cased and without
+/// whitespace: GitHub's expressions ignore case and spacing.
+fn yaml_strings(value: &serde_yaml::Value, strings: &mut Vec<String>) {
+    match value {
+        serde_yaml::Value::String(text) => strings.push(
+            text.to_ascii_lowercase()
+                .chars()
+                .filter(|c| !c.is_whitespace())
+                .collect(),
+        ),
+        serde_yaml::Value::Sequence(items) => {
+            for item in items {
+                yaml_strings(item, strings);
+            }
+        }
+        serde_yaml::Value::Mapping(entries) => {
+            for (key, item) in entries {
+                yaml_strings(key, strings);
+                yaml_strings(item, strings);
+            }
+        }
+        serde_yaml::Value::Tagged(tagged) => yaml_strings(&tagged.value, strings),
+        _ => {}
+    }
+}
+
+#[test]
+fn only_the_android_signing_job_sees_the_key() {
+    let (workflows_dir, workflows) = repository_workflow_names();
+    let mut readers = Vec::new();
+    for workflow in &workflows {
+        let source = std::fs::read_to_string(workflows_dir.join(workflow))
+            .unwrap_or_else(|error| panic!("workflow {workflow} must be readable: {error}"));
+        let mut parsed: serde_yaml::Value = serde_yaml::from_str(&source)
+            .unwrap_or_else(|error| panic!("workflow {workflow} must parse: {error}"));
+        let jobs = parsed
+            .as_mapping_mut()
+            .and_then(|top| top.remove("jobs"))
+            .unwrap_or_else(|| panic!("workflow {workflow} must have jobs"));
+        let jobs = jobs
+            .as_mapping()
+            .unwrap_or_else(|| panic!("workflow {workflow} jobs must be a mapping"));
+        // What's left (`on`, `env`, ...) applies to every job.
+        let everything = std::iter::once(("(workflow level)", &parsed)).chain(
+            jobs.iter()
+                .map(|(id, job)| (id.as_str().unwrap_or("?"), job)),
+        );
+        for (id, job) in everything {
+            let mut strings = Vec::new();
+            yaml_strings(job, &mut strings);
+            for text in &strings {
+                assert!(
+                    !text.contains("tojson(secrets)"),
+                    "{workflow} {id}: no job may dump every secret"
+                );
+                for (at, _) in text.match_indices("secrets[") {
+                    assert!(
+                        text[at + 8..].starts_with('\'') || text[at + 8..].starts_with('"'),
+                        "{workflow} {id}: a secret must be named, not computed"
+                    );
+                }
+            }
+            let reads_key = strings.iter().any(|text| {
+                [
+                    "secrets.android_",
+                    "secrets['android_",
+                    "secrets[\"android_",
+                ]
+                .iter()
+                .any(|access| text.contains(access))
+            });
+            if reads_key {
+                readers.push(format!("{workflow} {id}"));
+            }
+            assert!(
+                job["secrets"].is_null(),
+                "{workflow} {id}: no called workflow may be handed secrets"
+            );
+            let environment = job["environment"]["name"]
+                .as_str()
+                .or_else(|| job["environment"].as_str());
+            assert_eq!(
+                environment == Some("android-release"),
+                (workflow.as_str(), id) == ("release.yml", "android-sign"),
+                "{workflow} {id}: only the signing job may use the android-release environment"
+            );
+        }
+    }
+    assert_eq!(
+        readers,
+        ["release.yml android-sign"],
+        "only android-sign may read the Android signing secrets"
+    );
+
+    let release = release_workflow();
+    let sign = &release["jobs"]["android-sign"];
+    let source = serde_yaml::to_string(sign).expect("job YAML");
+    assert!(
+        !source.contains("actions/checkout") && !source.contains("build.sh"),
+        "the job that holds the key must not run code from the repository"
+    );
+    let step = step_named(sign, "Sign and verify");
+    let script = step["run"].as_str().unwrap_or_default();
+    assert_eq!(
+        step["env"]["ANDROID_SIGNING_CERT_SHA256"].as_str(),
+        Some("${{ vars.ANDROID_SIGNING_CERT_SHA256 }}"),
+        "the signing job must know the certificate that installed copies have"
+    );
+    assert!(
+        script.contains("certificate SHA-256 digest") && script.contains("!= \"$expected\""),
+        "the signing job must refuse an APK signed with any other certificate"
+    );
 }
 
 #[test]

@@ -85,3 +85,13 @@ searchentry {
     padding-left: 6px;
     padding-right: 6px;
 }
+
+/* Bottom player bar of the narrow layouts (see src/ui/narrow.rs) */
+.player-bar {
+    background-color: @headerbar_bg_color;
+    border-top: 1px solid alpha(@borders, 0.3);
+    padding: 4px 8px 6px 8px;
+}
+.player-bar > .toolbar {
+    padding: 0;
+}

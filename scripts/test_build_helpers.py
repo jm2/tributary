@@ -6,7 +6,9 @@ import json
 import os
 import shutil
 import subprocess  # nosec B404 -- checked-in scripts run against local fixtures
+import sys
 import unittest
+import zipfile
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -195,6 +197,78 @@ class BuildHelperTests(unittest.TestCase):
         validation = [call[2] for call in calls if call[0] == "artifact-policy"]
         self.assertEqual(validation, [["--elf", str(self.root / "target/release/tributary")]])
         self.assertNotIn("tributary", [call[0] for call in calls])
+
+
+class MergeApksTests(unittest.TestCase):
+    """Check that one APK for every architecture keeps each one's libraries."""
+
+    def setUp(self):
+        """Make a scratch directory for fixture APKs."""
+        temporary = TemporaryDirectory(prefix="tributary-merge-apks-")
+        self.addCleanup(temporary.cleanup)
+        self.directory = Path(temporary.name)
+
+    def apk(self, name, abi, files=None, afpr=b"random"):
+        """Write a fixture APK with shared files and one architecture's library."""
+        path = self.directory / name
+        with zipfile.ZipFile(path, "w") as apk:
+            apk.writestr("AndroidManifest.xml", b"manifest")
+            apk.writestr("resources.arsc", b"resources", zipfile.ZIP_STORED)
+            apk.writestr("assets/afpr", afpr)
+            for file, content in (files or {}).items():
+                apk.writestr(file, content)
+            apk.writestr(f"lib/{abi}/libtributary.so", abi.encode(), zipfile.ZIP_DEFLATED)
+        return path
+
+    def merge(self, *inputs):
+        """Run the merge script and return its result and output path."""
+        output = self.directory / "merged.apk"
+        result = subprocess.run(  # nosec B603 -- the checked-in helper on local fixtures
+            [sys.executable, "-I", REPOSITORY / "build-aux/android/merge-apks.py", output, *inputs],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        return result, output
+
+    def test_libraries_of_both_architectures_are_kept(self):
+        """The merged APK holds the shared files once and every library."""
+        result, output = self.merge(
+            self.apk("arm64.apk", "arm64-v8a"), self.apk("x64.apk", "x86_64", afpr=b"other")
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with zipfile.ZipFile(output) as merged:
+            self.assertEqual(
+                sorted(merged.namelist()),
+                [
+                    "AndroidManifest.xml",
+                    "assets/afpr",
+                    "lib/arm64-v8a/libtributary.so",
+                    "lib/x86_64/libtributary.so",
+                    "resources.arsc",
+                ],
+            )
+            self.assertEqual(merged.read("lib/x86_64/libtributary.so"), b"x86_64")
+            # Android maps resources.arsc straight from the APK.
+            self.assertEqual(merged.getinfo("resources.arsc").compress_type, zipfile.ZIP_STORED)
+
+    def test_different_shared_files_are_refused(self):
+        """APKs built from different sources can't be merged."""
+        for files in ({"classes.dex": b"other"}, {"assets/extra": b"extra"}):
+            with self.subTest(files=files):
+                result, output = self.merge(
+                    self.apk("arm64.apk", "arm64-v8a", {"classes.dex": b"dex"}),
+                    self.apk("x64.apk", "x86_64", {"classes.dex": b"dex", **files}),
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse(output.exists())
+
+    def test_one_architecture_twice_is_refused(self):
+        """Two builds of the same architecture would collide."""
+        arm64 = self.apk("arm64.apk", "arm64-v8a")
+        result, output = self.merge(arm64, arm64)
+        self.assertIn("repeats the architecture arm64-v8a", result.stderr)
+        self.assertFalse(output.exists())
 
 
 if __name__ == "__main__":

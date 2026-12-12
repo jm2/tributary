@@ -1,0 +1,12 @@
+[wrap-file]
+directory = tiff-4.7.2
+source_url = https://download.osgeo.org/libtiff/tiff-4.7.2.tar.xz
+source_filename = tiff-4.7.2.tar.gz
+source_hash = 4996f0c4f93094719b1ca5c6279b20e588773ba8a247533e486416fb662ddb88
+patch_filename = libtiff_4.7.2-1_patch.zip
+patch_url = https://wrapdb.mesonbuild.com/v2/libtiff_4.7.2-1/get_patch
+patch_hash = 095c0c93a9c280d3ee3f0ffb73fe1998f1dfa2ec4efefbe93b96b1415510a54e
+wrapdb_version = 4.7.2-1
+
+[provide]
+dependency_names = libtiff-4

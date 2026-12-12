@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<app xmlns="https://sp1rit.arpa/pixiewood/" xmlns:xi="http://www.w3.org/2001/XInclude">
+  <!-- Permissions and the playback service are in AndroidManifest.xml. -->
+  <metainfo vercalc="sem121010">
+    <component xmlns="https://specifications.freedesktop.org/metainfo/1.0" type="desktop-application">
+      <id>io.github.jm2.tributary</id>
+      <name>Tributary</name>
+      <summary>A high-performance, multi-source music manager</summary>
+      <metadata_license>CC0-1.0</metadata_license>
+      <releases><release version="@VERSION@"/></releases>
+    </component>
+  </metainfo>
+  <style>
+    <theme name="adw"/>
+    <icon type="generate">
+      <drawable target="foreground" type="avd" path="src://launcher-icon.xml"/>
+      <color target="background">#FFFFFF</color>
+    </icon>
+  </style>
+  <!-- Pixiewood follows these projects' main branches. Pin the commits that were
+       tested; subprojects/ pins the rest. Move them together, then rebuild both APKs. -->
+  <dependencies>
+    <glib revision="94f25ac1b85604158c05e9126b45819bfc7a20a2"><patch>hack</patch></glib>
+    <fontconfig revision="82715a15b1e1316c31be838071075e7386521e67"/>
+    <gtk revision="98775b29819c967307feb346c32369ee69d0783b"/>
+    <libadwaita revision="50e4639160e8fa82d10c9dfd9219171f8c90318d"/>
+  </dependencies>
+  <build target="tributary">
+    <architectures><arch>@ARCH@</arch></architectures>
+    <configure-options>
+      <!-- Only what playback needs from GStreamer. -->
+      <option>-Dgstreamer-full:libav=disabled</option>
+      <option>-Dgstreamer-full:ugly=disabled</option>
+      <option>-Dgstreamer-full:devtools=disabled</option>
+      <option>-Dgstreamer-full:ges=disabled</option>
+      <option>-Dgstreamer-full:rtsp_server=disabled</option>
+      <option>-Dgstreamer-full:python=disabled</option>
+      <option>-Dgstreamer-full:introspection=disabled</option>
+      <option>-Dgstreamer-full:tests=disabled</option>
+      <option>-Dgstreamer-full:examples=disabled</option>
+      <option>-Dgstreamer-full:doc=disabled</option>
+      <option>-Dgst-plugins-bad:opensles=enabled</option>
+      <!-- @GST_OPTIONS@: build.sh fills in gst-options.py's list here. -->
+      <option>-Dgstreamer-full:libnice=disabled</option>
+      <option>-Dgstreamer-full:webrtc=disabled</option>
+      <!-- androidmedia needs GstGL at configure time, even for audio only. -->
+      <option>-Dgst-plugins-base:gl=enabled</option>
+      <option>-Dgst-plugins-base:gl_api=gles2</option>
+      <option>-Dgst-plugins-base:gl_platform=egl</option>
+      <option>-Dgst-plugins-base:gl_winsys=android</option>
+      <option>-Dgst-plugins-bad:androidmedia=enabled</option>
+      <!-- "auto" never falls back to subprojects/vorbis.wrap; "enabled" does. -->
+      <option>-Dgst-plugins-base:vorbis=enabled</option>
+      <!-- GIO's TLS backend, for souphttpsrc (HTTPS radio). src/android.rs
+           points it at the module and at Android's CA certificates. -->
+      <option>-Dgstreamer-full:tls=enabled</option>
+      <option>-Dglib-networking:openssl=enabled</option>
+      <option>-Dglib-networking:gnutls=disabled</option>
+      <option>-Dglib-networking:libproxy=disabled</option>
+      <option>-Dglib-networking:gnome_proxy=disabled</option>
+      <option>-Dglib-networking:environment_proxy=disabled</option>
+      <option>-Dopenssl:asm=disabled</option>
+      <!-- souphttpsrc: libsoup's introspection pulls gobject-introspection,
+           which needs Python headers for the Android target. -->
+      <option>-Dgst-plugins-good:soup=enabled</option>
+      <!-- HLS radio. GStreamer only looks for an installed OpenSSL by itself. -->
+      <option>-Dgst-plugins-good:adaptivedemux2=enabled</option>
+      <option>-Dgst-plugins-good:hls-crypto=openssl</option>
+      <option>-Dforce_fallback_for=openssl</option>
+      <option>-Dlibsoup:introspection=disabled</option>
+      <option>-Dlibsoup:vapi=disabled</option>
+      <option>-Dlibsoup:docs=disabled</option>
+      <option>-Dlibsoup:tests=false</option>
+      <option>-Dlibsoup:sysprof=disabled</option>
+      <option>-Dlibsoup:tls_check=false</option>
+    </configure-options>
+  </build>
+</app>

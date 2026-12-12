@@ -856,7 +856,7 @@ fn handle_import_playlist(
                     return;
                 }
             };
-            let Some(path) = file.path() else {
+            let Some(path) = crate::paths::picked_file_name(&file) else {
                 show_playlist_alert(
                     &win,
                     rust_i18n::t!("playlist_io.import_local_path_heading").as_ref(),
@@ -892,6 +892,9 @@ fn handle_import_playlist(
             rt.spawn(async move {
                 let outcome: Result<_, String> = async {
                     let imported = tokio::task::spawn_blocking(move || {
+                        #[cfg(target_os = "android")]
+                        return crate::android::storage::import_xspf(&file, &path_clone);
+                        #[cfg(not(target_os = "android"))]
                         crate::local::playlist_io::import_xspf(&path_clone)
                     })
                     .await
@@ -1059,7 +1062,7 @@ fn handle_export_playlist(
                     return;
                 }
             };
-            let Some(path) = file.path() else {
+            let Some(path) = crate::paths::picked_file_name(&file) else {
                 show_playlist_alert(
                     &win,
                     rust_i18n::t!("playlist_io.export_local_path_heading").as_ref(),
@@ -1078,6 +1081,8 @@ fn handle_export_playlist(
             // atomic filesystem replacement from async workers.
             let path = path.clone();
             let pid = pid.clone();
+            #[cfg(target_os = "android")]
+            let picked = file.clone();
             let (result_tx, result_rx) =
                 tokio::sync::oneshot::channel::<Result<std::path::PathBuf, String>>();
             rt.spawn(async move {
@@ -1124,9 +1129,13 @@ fn handle_export_playlist(
                         }
                     };
 
-                    let export_path = path.clone();
+                    #[cfg(not(target_os = "android"))]
+                    let file = path.clone();
                     tokio::task::spawn_blocking(move || {
-                        crate::local::playlist_io::export_xspf(&tracks, &export_path)
+                        #[cfg(target_os = "android")]
+                        return crate::android::storage::export_xspf(&tracks, &file);
+                        #[cfg(not(target_os = "android"))]
+                        crate::local::playlist_io::export_xspf(&tracks, &file)
                     })
                     .await
                     .map_err(|error| {
@@ -1143,6 +1152,8 @@ fn handle_export_playlist(
 
                 if let Err(error) = &outcome {
                     tracing::error!(error = %error, "XSPF playlist export failed");
+                    #[cfg(target_os = "android")]
+                    crate::android::storage::remove_if_empty(&picked);
                 }
                 let _ = result_tx.send(outcome);
             });

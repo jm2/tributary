@@ -1,0 +1,31 @@
+gdk/surface: survive being destroyed while flushing events
+
+Choosing a menu item can destroy the menu's surface from its own flush-events
+handler, which then used it after it was freed.
+
+--- a/gdk/gdksurface.c
++++ b/gdk/gdksurface.c
+@@ -2306,11 +2306,20 @@
+ {
+   GdkSurface *surface = GDK_SURFACE (data);
+ 
++  /* An event can destroy the surface, as when a tap closes a menu. */
++  g_object_ref (surface);
++
+   _gdk_event_queue_flush (surface->display);
+-  _gdk_display_pause_events (surface->display);
+ 
+-  gdk_frame_clock_request_phase (clock, GDK_FRAME_CLOCK_PHASE_RESUME_EVENTS);
+-  surface->frame_clock_events_paused = TRUE;
++  if (!GDK_SURFACE_DESTROYED (surface))
++    {
++      _gdk_display_pause_events (surface->display);
++
++      gdk_frame_clock_request_phase (clock, GDK_FRAME_CLOCK_PHASE_RESUME_EVENTS);
++      surface->frame_clock_events_paused = TRUE;
++    }
++
++  g_object_unref (surface);
+ }
+ 
+ static void

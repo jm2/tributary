@@ -1,0 +1,8 @@
+[wrap-file]
+directory = gdk-pixbuf-2.44.8
+source_url = https://download.gnome.org/sources/gdk-pixbuf/2.44/gdk-pixbuf-2.44.8.tar.xz
+source_filename = gdk-pixbuf-2.44.8.tar.xz
+source_hash = 919f529512961a12e81cd4b4b466a48c3933469e7f9a310c6513cd4fb252ba3c
+
+[provide]
+dependency_names = gdk-pixbuf-2.0

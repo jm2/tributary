@@ -39,6 +39,12 @@ pub struct HeaderBarWidgets {
     pub volume_adj: gtk::Adjustment,
     pub output_button: gtk::MenuButton,
     pub output_list: gtk::ListBox,
+    /// Containers the narrow layouts rearrange (see `ui::narrow`).
+    pub playback_box: gtk::Box,
+    pub now_playing: gtk::Box,
+    pub progress_box: gtk::Box,
+    pub volume_box: gtk::Box,
+    pub right_box: gtk::Box,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -368,6 +374,11 @@ pub fn build_header_bar() -> HeaderBarWidgets {
         volume_adj,
         output_button,
         output_list,
+        playback_box,
+        now_playing,
+        progress_box,
+        volume_box,
+        right_box,
     }
 }
 

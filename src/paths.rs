@@ -11,6 +11,9 @@
 //! `SHGetKnownFolderPath` and ignores `HOME` and the `XDG_*` variables, so
 //! redirecting only those variables does not isolate the child there.
 
+#[cfg(any(target_os = "android", test))]
+pub mod android_storage;
+
 /// Environment variable used only by process-isolated tests to redirect
 /// [`data_dir`] into a private sandbox.
 #[cfg(test)]
@@ -41,4 +44,37 @@ pub fn cache_dir() -> Option<std::path::PathBuf> {
         return Some(std::path::PathBuf::from(dir).join("cache"));
     }
     dirs::cache_dir()
+}
+
+/// Resolve the user's music directory: the platform's, or else `~/Music`.
+pub fn music_dir() -> Option<std::path::PathBuf> {
+    #[cfg(target_os = "android")]
+    return crate::android::storage::music_dir();
+    #[cfg(not(target_os = "android"))]
+    dirs::audio_dir().or_else(|| dirs::home_dir().map(|home| home.join("Music")))
+}
+
+/// Resolve the folder that downloads get a subfolder in.
+pub fn download_parent_dir() -> Option<std::path::PathBuf> {
+    #[cfg(target_os = "android")]
+    return crate::android::storage::download_dir();
+    #[cfg(not(target_os = "android"))]
+    music_dir()
+}
+
+/// The local path of a file or folder picked in a dialog, if it has one.
+pub fn picked_path(file: &gtk::gio::File) -> Option<std::path::PathBuf> {
+    #[cfg(target_os = "android")]
+    return crate::android::storage::local_path(file);
+    #[cfg(not(target_os = "android"))]
+    gtk::prelude::FileExt::path(file)
+}
+
+/// The path of a file picked in a dialog. On Android it may be only a name, and
+/// the file opens only through `file`.
+pub fn picked_file_name(file: &gtk::gio::File) -> Option<std::path::PathBuf> {
+    #[cfg(target_os = "android")]
+    return crate::android::storage::file_name(file);
+    #[cfg(not(target_os = "android"))]
+    gtk::prelude::FileExt::path(file)
 }

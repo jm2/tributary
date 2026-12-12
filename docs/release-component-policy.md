@@ -112,6 +112,11 @@ notices and source offer below.
 Adding a plugin to the allowlist is a review-boundary change: record which element needs it and
 update this document, the packaging tests, and the changelog together.
 
+The Android APKs carry the same plugins with these differences: Android's own codecs
+(`androidmedia`, which brings `opengl` along) replace `mpg123` and `libav`, `opensles` is the audio
+output, and `asf` is left out because only `libav` decodes WMA. `build-aux/android/notices.py`
+fails the build when the APK's plugins differ from that set or a library is on the denied list.
+
 ## Third-party notices
 
 Every Windows and macOS bundle contains `THIRD-PARTY-NOTICES.txt` and a `licenses/` directory
@@ -126,6 +131,10 @@ after the release.
 
 A bundled executable or library that no installed package owns fails the bundle, and the
 release-contents gate rejects a bundle without the notices, the GNU texts, or the source offer.
+The APKs carry the same notices under `assets/`, with the source address and commit or version of
+each library built into them, and of the Java libraries that Gradle adds. `notices.py` fails the
+build when Gradle would add a Java library that it doesn't list.
+
 Some MSYS2 packages ship no license file at all (for example libvorbis, libtheora, and libvpx);
 their entries say so and point to the exact source package, which contains the upstream license.
 

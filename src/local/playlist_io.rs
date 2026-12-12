@@ -48,6 +48,7 @@ pub struct ImportedTrack {
 /// target so the link survives. On Unix an existing file keeps its permission
 /// bits and a new file gets the usual `0666` less the umask, so other readers
 /// of the directory can open it.
+#[cfg_attr(target_os = "android", allow(dead_code))]
 pub fn export_xspf(tracks: &[track::Model], path: &Path) -> anyhow::Result<()> {
     // Validate and render the whole document before touching the destination.
     let document = serialize_xspf(tracks)?;
@@ -96,7 +97,7 @@ pub fn export_xspf(tracks: &[track::Model], path: &Path) -> anyhow::Result<()> {
 }
 
 /// Serialize a valid XSPF v1 document before the atomic filesystem update.
-fn serialize_xspf(tracks: &[track::Model]) -> anyhow::Result<Vec<u8>> {
+pub fn serialize_xspf(tracks: &[track::Model]) -> anyhow::Result<Vec<u8>> {
     let mut document = Vec::new();
 
     writeln!(document, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>")?;
@@ -176,10 +177,21 @@ fn serialize_xspf(tracks: &[track::Model]) -> anyhow::Result<Vec<u8>> {
 /// is skipped and counted: the library refuses such names, so that location
 /// can never identify a library track, and a lossy rendering of it could
 /// match the wrong one.
+#[cfg_attr(target_os = "android", allow(dead_code))]
 pub fn import_xspf(path: &Path) -> anyhow::Result<XspfImport> {
+    read(fs::File::open(path)?, path, Some(path))
+}
+
+/// [`import_xspf`] for a file that's already open. `path` may be only a name,
+/// and then relative `<location>`s have nothing to resolve against.
+#[cfg(any(target_os = "android", test))]
+pub fn read_xspf(file: impl Read, path: &Path) -> anyhow::Result<XspfImport> {
+    read(file, path, path.is_absolute().then_some(path))
+}
+
+fn read(file: impl Read, path: &Path, base: Option<&Path>) -> anyhow::Result<XspfImport> {
     let mut bytes = Vec::new();
-    fs::File::open(path)?
-        .take(MAX_XSPF_IMPORT_BYTES + 1)
+    file.take(MAX_XSPF_IMPORT_BYTES + 1)
         .read_to_end(&mut bytes)?;
     if bytes.len() as u64 > MAX_XSPF_IMPORT_BYTES {
         bail!(
@@ -188,7 +200,7 @@ pub fn import_xspf(path: &Path) -> anyhow::Result<XspfImport> {
         );
     }
     let content = String::from_utf8(bytes).map_err(|_| anyhow!("XSPF file is not UTF-8"))?;
-    let imported = parse_xspf(&content, Some(path))?;
+    let imported = parse_xspf(&content, base)?;
 
     info!(
         path = %path.display(),
@@ -950,7 +962,7 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use super::{
-        export_xspf, import_xspf, match_imported_track, parse_xspf, serialize_xspf,
+        export_xspf, import_xspf, match_imported_track, parse_xspf, read_xspf, serialize_xspf,
         temporary_file_prefix, ImportedTrack, MAX_XSPF_IMPORT_BYTES,
     };
     use crate::db::entities::track;
@@ -1282,6 +1294,29 @@ mod tests {
             .tracks
             .iter()
             .all(|track| track.file_path.is_empty()));
+    }
+
+    #[test]
+    fn relative_locations_stay_unresolved_without_the_playlists_path() {
+        // On Android a playlist that another app provides has only a name.
+        // A file URL is absolute only with a drive on Windows.
+        let (absolute, path) = if cfg!(windows) {
+            ("file:///C:/music/Absolute.flac", r"C:\music\Absolute.flac")
+        } else {
+            ("file:///music/Absolute.flac", "/music/Absolute.flac")
+        };
+        let document = format!(
+            "<playlist version='1' xmlns='http://xspf.org/ns/0/'><trackList>\
+             <track><location>Song.flac</location></track>\
+             <track><location>{absolute}</location></track>\
+             </trackList></playlist>"
+        );
+        let imported =
+            read_xspf(document.as_bytes(), Path::new("Mix.xspf")).expect("parse a named playlist");
+        let tracks = imported.tracks;
+        assert_eq!(tracks.len(), 2);
+        assert!(tracks[0].file_path.is_empty());
+        assert_eq!(Path::new(&tracks[1].file_path), Path::new(path));
     }
 
     #[test]

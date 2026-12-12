@@ -1,0 +1,17 @@
+gtkpaned: leave touches near the divider to the children
+
+GtkPaned claims every touch within 50 px of its divider as soon as it starts,
+so buttons and list rows there can't be tapped. Keep enough to hit the divider.
+
+diff --git a/gtk/gtkpaned.c b/gtk/gtkpaned.c
+--- a/gtk/gtkpaned.c
++++ b/gtk/gtkpaned.c
+@@ -862,7 +862,7 @@ initiates_touch_drag (GtkPaned *paned,
+   int handle_size, handle_pos, drag_pos;
+   graphene_rect_t handle_area;
+ 
+-#define TOUCH_EXTRA_AREA_WIDTH 50
++#define TOUCH_EXTRA_AREA_WIDTH 12
+   get_handle_area (paned, &handle_area);
+ 
+   if (paned->orientation == GTK_ORIENTATION_HORIZONTAL)

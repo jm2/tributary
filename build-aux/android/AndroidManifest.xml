@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Merged by Gradle into the manifest Pixiewood generates. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+  <uses-permission android:name="android.permission.INTERNET"/>
+  <!-- src/android/storage.rs: music in shared storage, read-only. -->
+  <uses-permission android:name="android.permission.READ_MEDIA_AUDIO"/>
+  <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"/>
+  <!-- PlaybackService: keep playing with the window hidden or the screen locked. -->
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>
+  <uses-permission android:name="android.permission.WAKE_LOCK"/>
+  <!-- The library refers to files that a backup doesn't include. On Android 12 and
+       later, allowBackup="false" doesn't stop a transfer to a new device on every
+       device; data_extraction_rules.xml does. -->
+  <application android:allowBackup="false" tools:replace="android:allowBackup"
+      android:dataExtractionRules="@xml/data_extraction_rules">
+    <service android:name="io.github.jm2.tributary.PlaybackService"
+        android:foregroundServiceType="mediaPlayback" android:exported="false"/>
+  </application>
+</manifest>
