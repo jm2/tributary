@@ -115,7 +115,9 @@ it within that time.
 
 Every release APK is signed with the same certificate, whose SHA-256 fingerprint is:
 
-    (not published yet: it's added here with the first signed release)
+```text
+f0657d5e62b436b1ff5831a34661b54614f7f6051c0c279f1be1d78602ac86a7
+```
 
 `apksigner verify --print-certs tributary-android.apk`, from the build tools in the Android
 SDK, prints it on the `certificate SHA-256 digest` line. Android itself refuses an update signed
