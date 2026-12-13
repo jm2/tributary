@@ -1,12 +1,13 @@
 [wrap-file]
-# Without this, Fontconfig's wrap can win and follow FreeType's master. The
-# release tarball and hash are the ones GStreamer's own freetype2.wrap uses.
-directory = freetype-2.14.1
-source_url = https://download.savannah.gnu.org/releases/freetype/freetype-2.14.1.tar.xz
-source_fallback_url = https://github.com/mesonbuild/wrapdb/releases/download/freetype2_2.14.1-1/freetype-2.14.1.tar.xz
-source_filename = freetype-2.14.1.tar.xz
-source_hash = 32427e8c471ac095853212a37aef816c60b42052d4d9e48230bab3bdf2936ccc
-wrapdb_version = 2.14.1-1
+# Without this, Fontconfig's wrap can win and follow FreeType's master. GStreamer's
+# own freetype2.wrap has 2.14.1; 2.14.2 to 2.15.0 fix security problems. The
+# release tarball and hash are WrapDB's (freetype2 2.15.0-1).
+directory = freetype-2.15.0
+source_url = https://download.savannah.gnu.org/releases/freetype/freetype-2.15.0.tar.xz
+source_fallback_url = https://github.com/mesonbuild/wrapdb/releases/download/freetype2_2.15.0-1/freetype-2.15.0.tar.xz
+source_filename = freetype-2.15.0.tar.xz
+source_hash = 93cd47eb719c325107f2d3cf087d06299e944c3b48a40b55537302304dea1dd5
+wrapdb_version = 2.15.0-1
 
 [provide]
 dependency_names = freetype2
