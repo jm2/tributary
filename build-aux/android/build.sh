@@ -96,6 +96,10 @@ verifier=app/libs/rustls-platform-verifier.aar
 [ -e "$verifier" ] || curl -fsSL --create-dirs -o "$verifier" "https://github.com/rustls/rustls-platform-verifier/raw/maven-archive/android-release-support/maven/org/rustls/rustls-platform-verifier/$VERIFIER_VERSION/rustls-platform-verifier-$VERIFIER_VERSION.aar"
 echo "$VERIFIER_SHA256  $verifier" | sha256sum -c --quiet
 cat "$src/build.gradle" >> app/build.gradle  # `generate` rewrote it above
-./gradlew --no-daemon assembleRelease
+# Maven Central often answers GitHub's shared runner addresses with "429 Too
+# Many Requests". Gradle tries each download 3 times within 3 seconds, then
+# stops using the repository for the rest of the build. Give it about 4 minutes.
+./gradlew --no-daemon -Dorg.gradle.internal.repository.max.tentatives=8 \
+  -Dorg.gradle.internal.repository.initial.backoff=2000 assembleRelease
 cp "app/build/outputs/apk/release/app-$abi-release-unsigned.apk" "$repo/dist/tributary-android-$1-unsigned.apk"
 ls -l "$repo/dist/tributary-android-$1-unsigned.apk"
