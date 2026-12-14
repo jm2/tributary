@@ -35,9 +35,6 @@ jobs:
       ANDROID_HOME: /usr/local/lib/android/sdk
       # release.yml signs with the same version.
       BUILD_TOOLS: "36.0.0"
-      # Named so that Gradle and the cache below use the same folder. The
-      # container's $HOME is /github/home.
-      GRADLE_USER_HOME: /github/home/.gradle
     strategy:
       fail-fast: false
       matrix:
@@ -73,23 +70,6 @@ jobs:
           ndk="$(sed -n 's/^NDK_VERSION=//p' build-aux/android/build.sh)"
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
             "ndk;$ndk" 'platforms;android-36' "build-tools;$BUILD_TOOLS"
-
-      # Gradle fetches itself and the Android Gradle plugin's few hundred files
-      # on every build. Maven Central answers runners' shared addresses with
-      # "429 Too Many Requests" often enough to fail the job. The versions
-      # come from Pixiewood's templates and build.gradle. Only ci.yml's runs
-      # use the cache: release builds start without one, like the others in
-      # release.yml, and can't write one that later builds would restore.
-      - name: Cache Gradle's downloads
-        if: github.event_name == 'push' || github.event_name == 'pull_request'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ${{ env.GRADLE_USER_HOME }}/caches/modules-2
-            !${{ env.GRADLE_USER_HOME }}/caches/modules-2/*.lock
-            ${{ env.GRADLE_USER_HOME }}/wrapper/dists
-          key: android-gradle-${{ hashFiles('build-aux/android/build.sh', 'build-aux/android/build.gradle') }}
-          restore-keys: android-gradle-
 
       - name: Build the APK
         run: build-aux/android/build.sh ${{ matrix.arch }}
