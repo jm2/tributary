@@ -23,7 +23,10 @@ use url::Url;
 
 use crate::http_body::ResponseBodyError;
 
-use super::api::{FreeIpApiResponse, GeoLocation, IpApiCoResponse, IpWhoIsResponse, RadioStation};
+use super::api::{
+    FreeIpApiResponse, GeoLocation, Ip2LocationIoResponse, IpApiCoResponse, IpWhoIsResponse,
+    RadioStation,
+};
 
 /// Default and maximum station counts accepted in one request.
 const DEFAULT_LIMIT: u32 = 100;
@@ -568,7 +571,7 @@ fn validate_filter(value: &str) -> Result<(), RadioClientError> {
 }
 
 /// Fetch the user's approximate geographic coordinates via a bounded cascade
-/// of three HTTPS providers.
+/// of four HTTPS providers.
 pub(super) async fn fetch_geolocation() -> Result<GeoLocation, RadioClientError> {
     let client = public_http_client()?;
     fetch_geolocation_with(&client, &GeolocationEndpoints::production()).await
@@ -578,6 +581,7 @@ struct GeolocationEndpoints<'a> {
     ipapi_co: &'a str,
     ipwhois: &'a str,
     freeipapi: &'a str,
+    ip2location: &'a str,
 }
 
 impl GeolocationEndpoints<'static> {
@@ -586,6 +590,7 @@ impl GeolocationEndpoints<'static> {
             ipapi_co: "https://ipapi.co/json/",
             ipwhois: "https://ipwho.is/",
             freeipapi: "https://freeipapi.com/api/json",
+            ip2location: "https://api.ip2location.io/",
         }
     }
 }
@@ -618,6 +623,12 @@ async fn fetch_geolocation_with_policy(
 
     info!("Geolocation: trying third HTTPS provider");
     match try_freeipapi(client, endpoints.freeipapi, policy).await {
+        Ok(location) => return Ok(location),
+        Err(error) => preferred = preferred.prefer(error),
+    }
+
+    info!("Geolocation: trying fourth HTTPS provider");
+    match try_ip2location(client, endpoints.ip2location, policy).await {
         Ok(location) => return Ok(location),
         Err(error) => preferred = preferred.prefer(error),
     }
@@ -681,6 +692,22 @@ async fn try_freeipapi(
 ) -> Result<GeoLocation, RadioClientError> {
     let body = fetch_provider_body(client, endpoint, policy).await?;
     let data: FreeIpApiResponse =
+        serde_json::from_slice(&body).map_err(|_| RadioClientError::Parse)?;
+    validated_location(
+        data.latitude,
+        data.longitude,
+        data.country_code,
+        data.region,
+    )
+}
+
+async fn try_ip2location(
+    client: &reqwest::Client,
+    endpoint: &str,
+    policy: RequestPolicy,
+) -> Result<GeoLocation, RadioClientError> {
+    let body = fetch_provider_body(client, endpoint, policy).await?;
+    let data: Ip2LocationIoResponse =
         serde_json::from_slice(&body).map_err(|_| RadioClientError::Parse)?;
     validated_location(
         data.latitude,
@@ -1111,6 +1138,7 @@ mod tests {
             ipapi_co: &format!("{base_url}/ipapi"),
             ipwhois: &format!("{base_url}/ipwhois"),
             freeipapi: &format!("{base_url}/freeipapi"),
+            ip2location: &format!("{base_url}/ip2location"),
         };
 
         let location = fetch_geolocation_with(&fixture_client(), &endpoints)
@@ -1154,6 +1182,7 @@ mod tests {
             ipapi_co: &format!("{base_url}/ipapi"),
             ipwhois: &format!("{base_url}/ipwhois"),
             freeipapi: &format!("{base_url}/freeipapi"),
+            ip2location: &format!("{base_url}/ip2location"),
         };
 
         let location = fetch_geolocation_with(&fixture_client(), &endpoints)
@@ -1161,6 +1190,48 @@ mod tests {
             .expect("third provider is valid");
         assert!((location.latitude - 40.0).abs() < f64::EPSILON);
         assert_eq!(service.requests().len(), 3);
+        service.finish().await;
+    }
+
+    #[tokio::test]
+    async fn geolocation_falls_back_to_ip2location_last() {
+        let service = MockHttpService::start(vec![
+            MockRoute::get("/ipapi").reply(MockResponse::status(StatusCode::TOO_MANY_REQUESTS)),
+            MockRoute::get("/ipwhois").reply(MockResponse::json(serde_json::json!({
+                "success": false
+            }))),
+            MockRoute::get("/freeipapi").reply(MockResponse::status(StatusCode::BAD_GATEWAY)),
+            MockRoute::get("/ip2location").reply(MockResponse::json(serde_json::json!({
+                "ip": "8.8.8.8",
+                "country_code": "US",
+                "country_name": "United States of America",
+                "region_name": "California",
+                "city_name": "Mountain View",
+                "latitude": 37.38605,
+                "longitude": -122.08385,
+                "time_zone": "-08:00",
+                "asn": "15169",
+                "as": "Google LLC",
+                "is_proxy": false
+            }))),
+        ])
+        .await;
+        let base_url = service.base_url();
+        let endpoints = GeolocationEndpoints {
+            ipapi_co: &format!("{base_url}/ipapi"),
+            ipwhois: &format!("{base_url}/ipwhois"),
+            freeipapi: &format!("{base_url}/freeipapi"),
+            ip2location: &format!("{base_url}/ip2location"),
+        };
+
+        let location = fetch_geolocation_with(&fixture_client(), &endpoints)
+            .await
+            .expect("fourth provider is valid");
+        assert!((location.latitude - 37.38605).abs() < 1e-9);
+        assert!((location.longitude + 122.08385).abs() < 1e-9);
+        assert_eq!(location.country_code, "US");
+        assert_eq!(location.region, "California");
+        assert_eq!(service.requests().len(), 4);
         service.finish().await;
     }
 
@@ -1188,6 +1259,7 @@ mod tests {
             ipapi_co: &format!("{base_url}/ipapi"),
             ipwhois: &format!("{base_url}/ipwhois"),
             freeipapi: &format!("{base_url}/freeipapi"),
+            ip2location: &format!("{base_url}/ip2location"),
         };
 
         let location = fetch_geolocation_with(&fixture_client(), &endpoints)
@@ -1220,6 +1292,7 @@ mod tests {
             ipapi_co: &format!("{base_url}/ipapi"),
             ipwhois: &format!("{base_url}/ipwhois"),
             freeipapi: &format!("{base_url}/freeipapi"),
+            ip2location: &format!("{base_url}/ip2location"),
         };
         let policy = RequestPolicy {
             timeout: Duration::from_millis(25),

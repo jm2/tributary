@@ -2730,7 +2730,7 @@ mod tests {
             let subtitle = catalog["preferences"]["location_subtitle"]
                 .as_str()
                 .unwrap_or_default();
-            for service in ["ipapi.co", "ipwho.is", "freeipapi.com"] {
+            for service in ["ipapi.co", "ipwho.is", "freeipapi.com", "ip2location.io"] {
                 assert!(subtitle.contains(service), "{locale} must name {service}");
             }
         }

@@ -151,7 +151,7 @@ preferences:
   reset_to_defaults: "Reset to Defaults"
   privacy: "Privacy"
   location_title: "Location for Stations Near Me"
-  location_subtitle: "Look up your approximate location from your IP address with ipapi.co, ipwho.is, or freeipapi.com."
+  location_subtitle: "Look up your approximate location from your IP address with ipapi.co, ipwho.is, freeipapi.com, or ip2location.io."
   add_folder: "Add Folder…"
   remove_folder: "Remove folder"
   group_by_album_artist: "Group by Album Artist"

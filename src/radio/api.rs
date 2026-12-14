@@ -112,3 +112,17 @@ pub struct FreeIpApiResponse {
     #[serde(default, rename = "regionName")]
     pub region: String,
 }
+
+/// Response from api.ip2location.io (HTTPS, keyless tier).
+#[derive(Debug, Deserialize)]
+pub struct Ip2LocationIoResponse {
+    #[serde(default)]
+    pub latitude: f64,
+    #[serde(default)]
+    pub longitude: f64,
+    #[serde(default)]
+    pub country_code: String,
+    /// State/region name.
+    #[serde(default, rename = "region_name")]
+    pub region: String,
+}

@@ -148,7 +148,7 @@ preferences:
   reset_to_defaults: "Restablecer valores predeterminados"
   privacy: "Privacidad"
   location_title: "Ubicación para Estaciones cercanas"
-  location_subtitle: "Obtener tu ubicación aproximada a partir de tu dirección IP mediante ipapi.co, ipwho.is o freeipapi.com."
+  location_subtitle: "Obtener tu ubicación aproximada a partir de tu dirección IP mediante ipapi.co, ipwho.is, freeipapi.com o ip2location.io."
   add_folder: "Añadir carpeta…"
   remove_folder: "Quitar carpeta"
   group_by_album_artist: "Agrupar por artista del álbum"

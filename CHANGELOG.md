@@ -26,6 +26,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Location lookup for Stations Near Me** — When ipapi.co, ipwho.is and freeipapi.com all fail to
+  answer, Tributary now also tries ip2location.io before giving up. Like the others, it receives
+  your public IP address and needs no account.
 - **Maintenance** — Routine dependency updates, including file watching, mDNS discovery and TLS.
 
 ### Fixed

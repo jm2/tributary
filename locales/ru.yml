@@ -150,7 +150,7 @@ preferences:
   reset_to_defaults: "Сбросить настройки"
   privacy: "Конфиденциальность"
   location_title: "Местоположение для станций поблизости"
-  location_subtitle: "Определять примерное местоположение по IP-адресу с помощью ipapi.co, ipwho.is или freeipapi.com."
+  location_subtitle: "Определять примерное местоположение по IP-адресу с помощью ipapi.co, ipwho.is, freeipapi.com или ip2location.io."
   add_folder: "Добавить папку…"
   remove_folder: "Удалить папку"
   group_by_album_artist: "Группировать по исполнителю альбома"

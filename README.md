@@ -737,8 +737,8 @@ does not delete downloads or limit the folder's size.
 The **Internet Radio** entries in the sidebar list stations from the public
 [Radio-Browser](https://www.radio-browser.info/) directory. **Stations Near Me** needs your
 approximate location, so Tributary asks before its first use. When you allow it, Tributary asks
-ipapi.co for your location, falling back to ipwho.is and then freeipapi.com if a service does not
-answer; every service it contacts receives your public IP address. The approximate coordinates,
+ipapi.co for your location, falling back to ipwho.is, then freeipapi.com and then ip2location.io
+if a service does not answer; every service it contacts receives your public IP address. The approximate coordinates,
 country, and region that come back are sent to Radio-Browser to find nearby stations. Choosing
 **No Thanks** is remembered, while closing the prompt asks again next time. You can turn the
 location lookup on or off at any time under **Privacy** in Preferences.

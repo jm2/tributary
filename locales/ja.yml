@@ -148,7 +148,7 @@ preferences:
   reset_to_defaults: "デフォルトに戻す"
   privacy: "プライバシー"
   location_title: "近くの局のための位置情報"
-  location_subtitle: "ipapi.co、ipwho.is、または freeipapi.com を使って、IP アドレスからおおよその位置を調べます。"
+  location_subtitle: "ipapi.co、ipwho.is、freeipapi.com、または ip2location.io を使って、IP アドレスからおおよその位置を調べます。"
   add_folder: "フォルダーを追加…"
   remove_folder: "フォルダーを削除"
   group_by_album_artist: "アルバムアーティストでまとめる"
