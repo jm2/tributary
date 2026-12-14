@@ -49,6 +49,18 @@
   </screenshots>
 
   <releases>
+    <release version="0.8.0" date="2026-12-14">
+      <description>
+        <p>Tributary now runs on Android, and fits narrow windows:</p>
+        <ul>
+          <li>An Android app for phones, tablets and Android's desktop mode, on Android 12 or newer</li>
+          <li>In narrow windows the playback controls move to a bar at the bottom and the sidebar slides in over the track list; on a touchscreen, one tap plays a track</li>
+          <li>Chromecast devices can fetch audio on a fixed port, so a firewall needs only one rule</li>
+          <li>Choosing a folder that has no local path now says why it can't be used</li>
+          <li>On Windows and macOS, GStreamer and other bundled libraries were updated with security fixes</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.7.6" date="2026-12-07">
       <description>
         <p>A security release:</p>

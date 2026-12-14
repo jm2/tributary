@@ -1,6 +1,6 @@
 Name:           tributary
 # Packit replaces Version with the release tag minus its "v" (see .packit.yaml).
-Version:        0.7.6
+Version:        0.8.0
 Release:        1%{?dist}
 Summary:        A high-performance media manager with unified local and remote backends
 
@@ -79,6 +79,9 @@ appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/*.metainfo.xml
 %{_datadir}/icons/hicolor/scalable/actions/io.github.jm2.tributary-equalizer-symbolic.svg
 
 %changelog
+* Mon Dec 14 2026 John-Michael Mulesa <jmulesa@gmail.com> - 0.8.0-1
+- Update to 0.8.0.
+
 * Mon Dec 07 2026 John-Michael Mulesa <jmulesa@gmail.com> - 0.7.6-1
 - Update to 0.7.6.
 

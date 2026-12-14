@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0] — 2026-12-14
+
 ### Added
 
 - **Android** — Tributary now runs on phones, and on computers and tablets in Android's desktop
@@ -26,12 +28,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **Maintenance** — Routine dependency updates, including file watching, mDNS discovery and TLS.
+- **Maintenance** — Routine dependency updates, including tag reading, library scanning, file
+  watching, mDNS discovery and TLS.
 
 ### Fixed
 
 - **Folders without a path** — Choosing a library or download folder that has no local path, such
   as one a network location provides, now says why it can't be used instead of doing nothing.
+
+### Security
+
+- **Windows and macOS library updates** — The Windows and macOS downloads now include GStreamer
+  1.28.10, which fixes a flaw where a crafted MP4 or M4A file could corrupt memory when played
+  (GStreamer-SA-2026-0103), and an overflow in the equalizer that only audio with millions of
+  channels could trigger (CVE-2026-150139). It also fixes flaws in other parts of GStreamer, most
+  of which Tributary doesn't include or use. libsoup 3.8.2 makes parsing long folded headers from
+  a server faster. The Android app includes the same versions. The Linux packages use your distribution's
+  libraries, and the Flatpak uses its runtime's, so they get these fixes from there.
 
 ## [0.7.6] — 2026-12-07
 
@@ -930,7 +943,8 @@ A security release for the Windows and macOS downloads.
 - `.desktop` file and AppStream metainfo for Linux desktop integration.
 - Windows resource file with icon embedding.
 
-[Unreleased]: https://github.com/jm2/tributary/compare/v0.7.6...HEAD
+[Unreleased]: https://github.com/jm2/tributary/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/jm2/tributary/compare/v0.7.6...v0.8.0
 [0.7.6]: https://github.com/jm2/tributary/compare/v0.7.5...v0.7.6
 [0.7.5]: https://github.com/jm2/tributary/compare/v0.7.4...v0.7.5
 [0.7.4]: https://github.com/jm2/tributary/compare/v0.7.3...v0.7.4
