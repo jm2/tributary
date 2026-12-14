@@ -77,8 +77,11 @@ jobs:
       # Gradle fetches itself and the Android Gradle plugin's few hundred files
       # on every build. Maven Central answers runners' shared addresses with
       # "429 Too Many Requests" often enough to fail the job. The versions
-      # come from Pixiewood's templates and build.gradle.
+      # come from Pixiewood's templates and build.gradle. Only ci.yml's runs
+      # use the cache: release builds start without one, like the others in
+      # release.yml, and can't write one that later builds would restore.
       - name: Cache Gradle's downloads
+        if: github.event_name == 'push' || github.event_name == 'pull_request'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
