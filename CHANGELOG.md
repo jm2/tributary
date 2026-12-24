@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.8.0] — 2026-12-23
+## [0.8.0] — 2026-12-24
 
 ### Added
 
@@ -46,8 +46,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (CVE-2026-86469) and a D-Bus message-allocation flaw (CVE-2026-140063). librsvg 2.63.5 updates
   its URL parser for RUSTSEC-2026-0592, libsoup 3.8.2 makes parsing long folded headers from a
   server faster, and libjpeg-turbo 3.2.2 and nghttp2 1.72.0 bring bug and hardening fixes. The
-  Android app includes the same GStreamer and libsoup versions. The Linux packages use your
-  distribution's libraries, and the Flatpak uses its runtime's, so they get these fixes from there.
+  Android app includes the same GStreamer, GLib, libsoup, libjpeg-turbo and nghttp2 fixes. The
+  Linux packages use your distribution's libraries, and the Flatpak uses its runtime's, so they
+  get these fixes from there.
 
 ## [0.7.6] — 2026-12-07
 

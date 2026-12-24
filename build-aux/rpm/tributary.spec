@@ -79,7 +79,7 @@ appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/*.metainfo.xml
 %{_datadir}/icons/hicolor/scalable/actions/io.github.jm2.tributary-equalizer-symbolic.svg
 
 %changelog
-* Wed Dec 23 2026 John-Michael Mulesa <jmulesa@gmail.com> - 0.8.0-1
+* Thu Dec 24 2026 John-Michael Mulesa <jmulesa@gmail.com> - 0.8.0-1
 - Update to 0.8.0.
 
 * Mon Dec 07 2026 John-Michael Mulesa <jmulesa@gmail.com> - 0.7.6-1

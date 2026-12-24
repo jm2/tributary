@@ -49,7 +49,7 @@
   </screenshots>
 
   <releases>
-    <release version="0.8.0" date="2026-12-23">
+    <release version="0.8.0" date="2026-12-24">
       <description>
         <p>Tributary now runs on Android, and fits narrow windows:</p>
         <ul>
