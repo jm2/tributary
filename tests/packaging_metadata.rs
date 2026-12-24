@@ -2506,50 +2506,14 @@ fn android_builds_are_bounded_and_signed_with_the_build_tools_they_use() {
 }
 
 #[cfg(target_os = "linux")]
-fn android_signing_certs_v36(digest: &str) -> String {
-    format!(
-        "Signer #1 certificate DN: CN=Tributary\n\
-         Signer #1 certificate SHA-256 digest: {digest}\n\
-         Signer #1 certificate SHA-1 digest: 00\n"
-    )
-}
-
-#[cfg(target_os = "linux")]
-fn android_signing_certs_v37(digest: &str) -> String {
-    format!(
-        "V3.0 Signer: certificate DN: CN=Tributary\n\
-         V3.0 Signer: certificate SHA-256 digest: {digest}\n\
-         V3.0 Signer: certificate SHA-1 digest: 00\n"
-    )
-}
-
-#[cfg(target_os = "linux")]
-fn run_android_signing_step(
-    certs: &str,
-    pin: &str,
-    verifies: bool,
-) -> (Option<i32>, String, String) {
-    let release = release_workflow();
-    let sign = &release["jobs"]["android-sign"];
-    let version = sign["env"]["BUILD_TOOLS"]
-        .as_str()
-        .expect("android-sign must pin BUILD_TOOLS");
-    let script = step_named(sign, "Sign and verify")["run"]
-        .as_str()
-        .expect("Sign and verify run script");
-
-    let output = std::process::Command::new("bash")
-        .args([
-            "-e",
-            "-c",
-            r#"
+const ANDROID_SIGN_TEST_HARNESS: &str = r#"
 test_dir="$(mktemp -d "${TMPDIR:-/var/tmp}/tributary-android-sign.XXXXXX")"
 trap 'rm -rf "$test_dir"' EXIT
 cd "$test_dir"
 tools="$test_dir/sdk/build-tools/$BUILD_TOOLS"
 mkdir -p "$tools"
 : > tributary-android-unsigned.apk
-printf '%s' "$STUB_CERTS" > "$test_dir/certs"
+printf '%s' "$STUB_VERIFY_OUTPUT" > "$test_dir/verify-output"
 cat <<'EOF' > "$tools/zipalign"
 #!/bin/sh
 cp "$4" "$5"
@@ -2560,7 +2524,7 @@ if [ "\$1" = sign ]; then
   : > signed/tributary-android.apk
   exit 0
 fi
-cat "$test_dir/certs"
+cat "$test_dir/verify-output"
 exit $STUB_VERIFY_EXIT
 EOF
 chmod +x "$tools/zipalign" "$tools/apksigner"
@@ -2576,7 +2540,46 @@ fi
 printf '\n---SUMMARY---\n'
 cat "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
 exit "$status"
-"#,
+"#;
+
+#[cfg(target_os = "linux")]
+fn apksigner_verify_v36(digest: &str) -> String {
+    format!(
+        "Signer #1 certificate DN: CN=Tributary\n\
+         Signer #1 certificate SHA-256 digest: {digest}\n\
+         Signer #1 certificate SHA-1 digest: 00\n"
+    )
+}
+
+#[cfg(target_os = "linux")]
+fn apksigner_verify_v37(digest: &str) -> String {
+    format!(
+        "V3.0 Signer: certificate DN: CN=Tributary\n\
+         V3.0 Signer: certificate SHA-256 digest: {digest}\n\
+         V3.0 Signer: certificate SHA-1 digest: 00\n"
+    )
+}
+
+#[cfg(target_os = "linux")]
+fn run_android_signing_step(
+    verify_output: &str,
+    expected_digest: &str,
+    verifies: bool,
+) -> (Option<i32>, String, String) {
+    let release = release_workflow();
+    let sign = &release["jobs"]["android-sign"];
+    let version = sign["env"]["BUILD_TOOLS"]
+        .as_str()
+        .expect("android-sign must pin BUILD_TOOLS");
+    let script = step_named(sign, "Sign and verify")["run"]
+        .as_str()
+        .expect("Sign and verify run script");
+
+    let output = std::process::Command::new("bash")
+        .args([
+            "-e",
+            "-c",
+            ANDROID_SIGN_TEST_HARNESS,
             "android-sign-test",
             script,
         ])
@@ -2585,8 +2588,8 @@ exit "$status"
         .env("ANDROID_KEY_ALIAS", "tributary")
         .env("ANDROID_KEYSTORE_PASSWORD", "stand-in")
         .env("ANDROID_KEY_PASSWORD", "stand-in")
-        .env("ANDROID_SIGNING_CERT_SHA256", pin)
-        .env("STUB_CERTS", certs)
+        .env("ANDROID_SIGNING_CERT_SHA256", expected_digest)
+        .env("STUB_VERIFY_OUTPUT", verify_output)
         .env("STUB_VERIFY_EXIT", if verifies { "0" } else { "1" })
         .output()
         .expect("run android-sign script with stub apksigner");
@@ -2607,16 +2610,22 @@ fn android_signing_accepts_build_tools_36_and_37() {
     let ours = "4f".repeat(32);
     let colons = std::iter::repeat_n("4F", 32).collect::<Vec<_>>().join(":");
 
-    for certs in [
-        android_signing_certs_v36(&ours),
-        android_signing_certs_v37(&ours),
+    for (label, verify_output) in [
+        ("build-tools 36", apksigner_verify_v36(&ours)),
+        ("build-tools 37", apksigner_verify_v37(&ours)),
     ] {
-        for pin in [ours.as_str(), colons.as_str()] {
-            let (code, stderr, summary) = run_android_signing_step(&certs, pin, true);
-            assert_eq!(code, Some(0), "expected success for {certs:?}: {stderr}");
+        for (pin_label, expected_digest) in [("hex", ours.as_str()), ("colon-hex", colons.as_str())]
+        {
+            let (code, stderr, summary) =
+                run_android_signing_step(&verify_output, expected_digest, true);
+            assert_eq!(
+                code,
+                Some(0),
+                "expected success for {label} ({pin_label}): {stderr}"
+            );
             assert!(
                 summary.contains("### tributary-android.apk") && summary.contains(&ours),
-                "step summary must record the verified certificate: {summary:?}"
+                "step summary must record the verified digest for {label} ({pin_label})"
             );
         }
     }
@@ -2628,30 +2637,36 @@ fn android_signing_rejects_mismatched_and_invalid_apksigner_output() {
     let ours = "4f".repeat(32);
     let other = "c6".repeat(32);
 
-    for certs in [
-        android_signing_certs_v36(&other),
-        android_signing_certs_v37(&other),
-        format!(
-            "{}{}",
-            android_signing_certs_v37(&ours),
-            android_signing_certs_v36(&other)
+    for (label, verify_output) in [
+        ("build-tools 36 wrong digest", apksigner_verify_v36(&other)),
+        ("build-tools 37 wrong digest", apksigner_verify_v37(&other)),
+        (
+            "multiple signers (v37 + v36)",
+            format!(
+                "{}{}",
+                apksigner_verify_v37(&ours),
+                apksigner_verify_v36(&other)
+            ),
         ),
-        format!(
-            "{}New kind: certificate SHA-256 digest: {other}\n",
-            android_signing_certs_v37(&ours)
+        (
+            "multiple signers (v37 + unknown prefix)",
+            format!(
+                "{}New kind: certificate SHA-256 digest: {other}\n",
+                apksigner_verify_v37(&ours)
+            ),
         ),
-        "nothing it can read\n".to_owned(),
-        String::new(),
+        ("unparseable output", "nothing it can read\n".to_owned()),
+        ("empty output", String::new()),
     ] {
-        let (code, stderr, _) = run_android_signing_step(&certs, &ours, true);
+        let (code, stderr, _) = run_android_signing_step(&verify_output, &ours, true);
         assert_eq!(
             code,
             Some(1),
-            "expected failure for {certs:?}, stderr: {stderr}"
+            "expected failure for {label}, stderr: {stderr}"
         );
     }
 
-    let (code, _, _) = run_android_signing_step(&android_signing_certs_v37(&ours), &ours, false);
+    let (code, _, _) = run_android_signing_step(&apksigner_verify_v37(&ours), &ours, false);
     assert_ne!(
         code,
         Some(0),
