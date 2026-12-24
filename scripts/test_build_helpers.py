@@ -327,6 +327,9 @@ class AndroidSigningTests(unittest.TestCase):
                 f'cat "$RUNNER_TEMP/certs"; exit {0 if verifies else 1}\n'
             )
             apksigner.chmod(0o755)
+            workflow = (REPOSITORY / ".github/workflows/release.yml").read_text()
+            (runner_temp / "sign.sh").write_text(run_step_script(workflow, "Sign and verify"))
+            stand_in = tmp.name
             env = {
                 "PATH": os.environ["PATH"],
                 "ANDROID_HOME": str(tmp / "sdk"),
@@ -334,13 +337,12 @@ class AndroidSigningTests(unittest.TestCase):
                 "RUNNER_TEMP": str(runner_temp),
                 "ANDROID_SIGNING_KEY": "a2V5",
                 "ANDROID_KEY_ALIAS": "tributary",
-                "ANDROID_KEYSTORE_PASSWORD": "pw",
-                "ANDROID_KEY_PASSWORD": "pw",
+                "ANDROID_KEYSTORE_PASSWORD": stand_in,
+                "ANDROID_KEY_PASSWORD": stand_in,
                 "ANDROID_SIGNING_CERT_SHA256": pin,
             }
-            workflow = (REPOSITORY / ".github/workflows/release.yml").read_text()
             done = subprocess.run(  # nosec B603 -- checked-in workflow step on local fixtures
-                ["/bin/bash", "-c", run_step_script(workflow, "Sign and verify")],
+                ["/bin/bash", "runner-temp/sign.sh"],
                 cwd=tmp,
                 env=env,
                 capture_output=True,
