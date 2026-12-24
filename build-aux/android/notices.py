@@ -48,7 +48,8 @@ def project(name):
 
 
 def numbers(version):
-    return tuple(map(int, re.findall(r"\d+", version.partition("-")[0])))
+    # Strip MSYS2 (-1) and Homebrew (_2) packaging revisions before comparing.
+    return tuple(map(int, re.findall(r"\d+", re.split(r"[-_]", version, maxsplit=1)[0])))
 
 
 other = {}

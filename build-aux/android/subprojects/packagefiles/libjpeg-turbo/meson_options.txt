@@ -1,0 +1,16 @@
+option(
+    'force_inline',
+    type: 'boolean',
+)
+option(
+    'turbojpeg',
+    type: 'feature',
+)
+option(
+    'simd',
+    type: 'feature',
+)
+option(
+    'tests',
+    type: 'feature',
+)
