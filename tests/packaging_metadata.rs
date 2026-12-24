@@ -2505,6 +2505,160 @@ fn android_builds_are_bounded_and_signed_with_the_build_tools_they_use() {
     );
 }
 
+#[cfg(target_os = "linux")]
+fn android_signing_certs_v36(digest: &str) -> String {
+    format!(
+        "Signer #1 certificate DN: CN=Tributary\n\
+         Signer #1 certificate SHA-256 digest: {digest}\n\
+         Signer #1 certificate SHA-1 digest: 00\n"
+    )
+}
+
+#[cfg(target_os = "linux")]
+fn android_signing_certs_v37(digest: &str) -> String {
+    format!(
+        "V3.0 Signer: certificate DN: CN=Tributary\n\
+         V3.0 Signer: certificate SHA-256 digest: {digest}\n\
+         V3.0 Signer: certificate SHA-1 digest: 00\n"
+    )
+}
+
+#[cfg(target_os = "linux")]
+fn run_android_signing_step(
+    certs: &str,
+    pin: &str,
+    verifies: bool,
+) -> (Option<i32>, String, String) {
+    let release = release_workflow();
+    let sign = &release["jobs"]["android-sign"];
+    let version = sign["env"]["BUILD_TOOLS"]
+        .as_str()
+        .expect("android-sign must pin BUILD_TOOLS");
+    let script = step_named(sign, "Sign and verify")["run"]
+        .as_str()
+        .expect("Sign and verify run script");
+
+    let output = std::process::Command::new("bash")
+        .args([
+            "-e",
+            "-c",
+            r#"
+test_dir="$(mktemp -d "${TMPDIR:-/var/tmp}/tributary-android-sign.XXXXXX")"
+trap 'rm -rf "$test_dir"' EXIT
+cd "$test_dir"
+tools="$test_dir/sdk/build-tools/$BUILD_TOOLS"
+mkdir -p "$tools"
+: > tributary-android-unsigned.apk
+printf '%s' "$STUB_CERTS" > "$test_dir/certs"
+cat <<'EOF' > "$tools/zipalign"
+#!/bin/sh
+cp "$4" "$5"
+EOF
+cat <<EOF > "$tools/apksigner"
+#!/bin/sh
+if [ "\$1" = sign ]; then
+  : > signed/tributary-android.apk
+  exit 0
+fi
+cat "$test_dir/certs"
+exit $STUB_VERIFY_EXIT
+EOF
+chmod +x "$tools/zipalign" "$tools/apksigner"
+export ANDROID_HOME="$test_dir/sdk"
+export RUNNER_TEMP="$test_dir"
+export GITHUB_STEP_SUMMARY="$test_dir/summary"
+status=0
+bash -e -c "$1" || status=$?
+if [ -e "$test_dir/release.jks" ]; then
+  echo "keystore release.jks was left behind" >&2
+  exit 99
+fi
+printf '\n---SUMMARY---\n'
+cat "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+exit "$status"
+"#,
+            "android-sign-test",
+            script,
+        ])
+        .env("BUILD_TOOLS", version)
+        .env("ANDROID_SIGNING_KEY", "a2V5")
+        .env("ANDROID_KEY_ALIAS", "tributary")
+        .env("ANDROID_KEYSTORE_PASSWORD", "stand-in")
+        .env("ANDROID_KEY_PASSWORD", "stand-in")
+        .env("ANDROID_SIGNING_CERT_SHA256", pin)
+        .env("STUB_CERTS", certs)
+        .env("STUB_VERIFY_EXIT", if verifies { "0" } else { "1" })
+        .output()
+        .expect("run android-sign script with stub apksigner");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let summary = stdout
+        .split_once("\n---SUMMARY---\n")
+        .map_or_else(String::new, |(_, text)| text.to_owned());
+    (
+        output.status.code(),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+        summary,
+    )
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn android_signing_accepts_build_tools_36_and_37() {
+    let ours = "4f".repeat(32);
+    let colons = std::iter::repeat_n("4F", 32).collect::<Vec<_>>().join(":");
+
+    for certs in [
+        android_signing_certs_v36(&ours),
+        android_signing_certs_v37(&ours),
+    ] {
+        for pin in [ours.as_str(), colons.as_str()] {
+            let (code, stderr, summary) = run_android_signing_step(&certs, pin, true);
+            assert_eq!(code, Some(0), "expected success for {certs:?}: {stderr}");
+            assert!(
+                summary.contains("### tributary-android.apk") && summary.contains(&ours),
+                "step summary must record the verified certificate: {summary:?}"
+            );
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn android_signing_rejects_mismatched_and_invalid_apksigner_output() {
+    let ours = "4f".repeat(32);
+    let other = "c6".repeat(32);
+
+    for certs in [
+        android_signing_certs_v36(&other),
+        android_signing_certs_v37(&other),
+        format!(
+            "{}{}",
+            android_signing_certs_v37(&ours),
+            android_signing_certs_v36(&other)
+        ),
+        format!(
+            "{}New kind: certificate SHA-256 digest: {other}\n",
+            android_signing_certs_v37(&ours)
+        ),
+        "nothing it can read\n".to_owned(),
+        String::new(),
+    ] {
+        let (code, stderr, _) = run_android_signing_step(&certs, &ours, true);
+        assert_eq!(
+            code,
+            Some(1),
+            "expected failure for {certs:?}, stderr: {stderr}"
+        );
+    }
+
+    let (code, _, _) = run_android_signing_step(&android_signing_certs_v37(&ours), &ours, false);
+    assert_ne!(
+        code,
+        Some(0),
+        "non-zero apksigner verify exit must fail the signing step"
+    );
+}
+
 /// Every string in a YAML tree, keys included, lower-cased and without
 /// whitespace: GitHub's expressions ignore case and spacing.
 fn yaml_strings(value: &serde_yaml::Value, strings: &mut Vec<String>) {
