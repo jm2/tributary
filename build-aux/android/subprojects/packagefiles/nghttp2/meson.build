@@ -1,5 +1,5 @@
 # nghttp2 has no Meson build, and WrapDB's is for a version from 2024.
-project('nghttp2', 'c', version: '1.71.0')
+project('nghttp2', 'c', version: '1.72.0')
 
 nghttp2 = library('nghttp2',
   'lib/nghttp2_alpn.c',
