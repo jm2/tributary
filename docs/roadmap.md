@@ -1,6 +1,6 @@
 # Tributary roadmap
 
-Last reviewed: 2026-12-14.
+Last reviewed: 2026-12-23.
 
 This page describes where Tributary is heading. It is a direction, not a release promise.
 **GitHub issues are the source of truth** for scope, acceptance, and state;
@@ -32,9 +32,9 @@ security advisories. 0.7.3 (2026-11-12) kept the browser lists' selected entries
 `.ogg`, and updated SQLite and the URL library for security advisories. 0.7.5 (2026-12-01)
 updated GLib and zstd in the Windows and macOS downloads, and GTK in the Windows download, for
 security advisories. 0.7.6 (2026-12-07) updated the JSON library, and libraries in the Windows and
-macOS downloads, for security advisories. 0.8.0 (2026-12-14) added the Android app, a layout for
-narrow windows and a fixed port for Chromecast, and updated GStreamer and other libraries in the
-Windows and macOS downloads for security advisories. The next release gets the same real-server
+macOS downloads, for security advisories. 0.8.0 (2026-12-23) added the Android app, a layout for
+narrow windows and a fixed port for Chromecast, and updated GStreamer, GLib and other libraries in
+the Windows and macOS downloads for security advisories. The next release gets the same real-server
 and hardware checks, listed as V5 in [`task.md`](task.md).
 
 ## Next

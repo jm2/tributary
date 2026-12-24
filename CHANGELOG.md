@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.8.0] — 2026-12-14
+## [0.8.0] — 2026-12-23
 
 ### Added
 
@@ -42,9 +42,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   1.28.10, which fixes a flaw where a crafted MP4 or M4A file could corrupt memory when played
   (GStreamer-SA-2026-0103), and an overflow in the equalizer that only audio with millions of
   channels could trigger (CVE-2026-150139). It also fixes flaws in other parts of GStreamer, most
-  of which Tributary doesn't include or use. libsoup 3.8.2 makes parsing long folded headers from
-  a server faster. The Android app includes the same versions. The Linux packages use your distribution's
-  libraries, and the Flatpak uses its runtime's, so they get these fixes from there.
+  of which Tributary doesn't include or use. GLib 2.90.3 fixes a file-replacement race
+  (CVE-2026-86469) and a D-Bus message-allocation flaw (CVE-2026-140063). librsvg 2.63.5 updates
+  its URL parser for RUSTSEC-2026-0592, libsoup 3.8.2 makes parsing long folded headers from a
+  server faster, and libjpeg-turbo 3.2.2 and nghttp2 1.72.0 bring bug and hardening fixes. The
+  Android app includes the same GStreamer and libsoup versions. The Linux packages use your
+  distribution's libraries, and the Flatpak uses its runtime's, so they get these fixes from there.
 
 ## [0.7.6] — 2026-12-07
 
