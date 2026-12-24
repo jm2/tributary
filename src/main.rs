@@ -290,7 +290,7 @@ fn main() {
     // ── TLS crypto provider ──────────────────────────────────────────
     // aws-lc-rs is the only rustls crypto provider compiled in. Install it as
     // the process default once, before any worker starts, so reqwest clients
-    // and the Cast connector's `ClientConfig::builder()` share one provider.
+    // and any other callers that read the process default share one provider.
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
     // ── i18n: detect system locale ───────────────────────────────────

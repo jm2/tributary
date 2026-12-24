@@ -118,9 +118,10 @@ axum = "0.8"
 dashmap = "6"
 
 # TLS — aws-lc-rs is the only rustls crypto provider in the build: reqwest's
-# `rustls` feature selects it, and rust_cast verifies Cast handshake
-# signatures with `rustls::crypto::aws_lc_rs` directly. `main` installs it as
-# the process default that the Cast connector's `ClientConfig::builder()` uses.
+# `rustls` feature selects it, rust_cast verifies Cast handshake signatures
+# with `rustls::crypto::aws_lc_rs` directly, and the Cast connector passes it
+# to `ClientConfig::builder_with_provider()`. `main` also installs it as the
+# process default.
 rustls = { version = "0.23", features = ["aws_lc_rs"], default-features = false }
 
 # Desktop media controls (MPRIS / SMTC / Now Playing)
