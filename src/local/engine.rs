@@ -4384,6 +4384,7 @@ where
     // The scan future is large (it embeds the whole traversal/parse state
     // machine); boxing keeps the driver's own future small, which matters
     // because `LibraryEngine::run` is polled inside the GTK main-loop task.
+    #[allow(clippy::unnecessary_box_pin)]
     let mut scan = Box::pin(scan);
     let mut commands_open = true;
     loop {
@@ -4433,6 +4434,10 @@ where
                 // boundary — on every exit path, including the
                 // scan-settled-first abandonment below.
                 let _command_in_flight_guard = CommandInFlightGuard::arm(scan_write_txn);
+                // Keep the interleaved command/root-trust-scan future boxed on
+                // the heap so it is not stacked inline alongside `scan` in
+                // `LibraryEngine::run`'s GTK main-loop future.
+                #[allow(clippy::unnecessary_box_pin)]
                 let mut work = Box::pin(async {
                     if let Some(pending) = process_library_command(
                         db,
@@ -12946,7 +12951,7 @@ mod tests {
             .await
             .expect("queue the command");
 
-        let mut gated = Box::pin(GatedCommandRecv::new(&command_rx, &gate));
+        let mut gated = std::pin::pin!(GatedCommandRecv::new(&command_rx, &gate));
         // Gate open: the queued command must not surface, even on repeated
         // polls (a fresh-per-poll receive would drain it immediately).
         let mut parked = std::task::Context::from_waker(std::task::Waker::noop());
