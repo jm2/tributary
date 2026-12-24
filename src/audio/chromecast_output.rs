@@ -922,10 +922,14 @@ impl CastConnector for RustCastConnector {
             .map_err(|error| opaque_cast_failure("TCP connection", error))?;
         let _ = stream.set_nodelay(true);
 
-        let config = rustls::ClientConfig::builder()
-            .dangerous()
-            .with_custom_certificate_verifier(Arc::new(rust_cast::NoCertificateVerification {}))
-            .with_no_client_auth();
+        let config = rustls::ClientConfig::builder_with_provider(Arc::new(
+            rustls::crypto::aws_lc_rs::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .map_err(|error| opaque_cast_failure("TLS configuration", error))?
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(rust_cast::NoCertificateVerification {}))
+        .with_no_client_auth();
         let server_name = rustls::pki_types::ServerName::IpAddress(self.address.ip().into());
         let connection = rustls::ClientConnection::new(Arc::new(config), server_name)
             .map_err(|error| opaque_cast_failure("TLS connection", error))?;
