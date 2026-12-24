@@ -5,6 +5,7 @@
 //! authority-bearing identity or synchronization state.
 
 use std::fmt;
+use std::str::FromStr;
 
 use sea_orm::entity::prelude::*;
 
@@ -100,10 +101,10 @@ impl ServerPlaylistLinkMode {
     }
 }
 
-impl TryFrom<&str> for ServerPlaylistLinkMode {
-    type Error = ServerPlaylistLinkDataError;
+impl FromStr for ServerPlaylistLinkMode {
+    type Err = ServerPlaylistLinkDataError;
 
-    fn try_from(value: &str) -> Result<Self, Self::Error> {
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
         match value {
             SERVER_PLAYLIST_LINK_MODE => Ok(Self::PullReadOnly),
             _ => Err(ServerPlaylistLinkDataError::Mode),
@@ -127,10 +128,10 @@ impl ServerPlaylistLocalState {
     }
 }
 
-impl TryFrom<&str> for ServerPlaylistLocalState {
-    type Error = ServerPlaylistLinkDataError;
+impl FromStr for ServerPlaylistLocalState {
+    type Err = ServerPlaylistLinkDataError;
 
-    fn try_from(value: &str) -> Result<Self, Self::Error> {
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
         match value {
             "clean" => Ok(Self::Clean),
             "conflict" => Ok(Self::Conflict),
@@ -155,10 +156,10 @@ impl ServerPlaylistRemoteState {
     }
 }
 
-impl TryFrom<&str> for ServerPlaylistRemoteState {
-    type Error = ServerPlaylistLinkDataError;
+impl FromStr for ServerPlaylistRemoteState {
+    type Err = ServerPlaylistLinkDataError;
 
-    fn try_from(value: &str) -> Result<Self, Self::Error> {
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
         match value {
             "present" => Ok(Self::Present),
             "missing" => Ok(Self::Missing),
@@ -219,7 +220,7 @@ impl TryFrom<Model> for StoredServerPlaylistLink {
 
         let native_playlist_id = NativePlaylistId::new(model.native_playlist_id)
             .map_err(|_| ServerPlaylistLinkDataError::NativePlaylistIdentity)?;
-        let mode = ServerPlaylistLinkMode::try_from(model.mode.as_str())?;
+        let mode = model.mode.parse::<ServerPlaylistLinkMode>()?;
         if model.last_synced_name.len() > MAX_SERVER_PLAYLIST_LINK_NAME_BYTES {
             return Err(ServerPlaylistLinkDataError::LastSyncedName);
         }
@@ -233,8 +234,8 @@ impl TryFrom<Model> for StoredServerPlaylistLink {
         if !(0..=MAX_SERVER_PLAYLIST_SUCCESS_AT_MS).contains(&model.last_success_at_ms) {
             return Err(ServerPlaylistLinkDataError::LastSuccessTimestamp);
         }
-        let local_state = ServerPlaylistLocalState::try_from(model.local_state.as_str())?;
-        let remote_state = ServerPlaylistRemoteState::try_from(model.remote_state.as_str())?;
+        let local_state = model.local_state.parse::<ServerPlaylistLocalState>()?;
+        let remote_state = model.remote_state.parse::<ServerPlaylistRemoteState>()?;
         if model.state_revision < 0 {
             return Err(ServerPlaylistLinkDataError::StateRevision);
         }
