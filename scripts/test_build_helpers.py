@@ -7,6 +7,7 @@ import os
 import shutil
 import subprocess  # nosec B404 -- checked-in scripts run against local fixtures
 import sys
+import textwrap
 import unittest
 import zipfile
 from pathlib import Path
@@ -269,6 +270,116 @@ class MergeApksTests(unittest.TestCase):
         result, output = self.merge(arm64, arm64)
         self.assertIn("repeats the architecture arm64-v8a", result.stderr)
         self.assertFalse(output.exists())
+
+
+def run_step_script(text, name):
+    """Return the shell script of the workflow step called NAME, dedented."""
+    lines = text.splitlines()
+    start = next(i for i, line in enumerate(lines) if line.strip() == f"- name: {name}")
+    run = next(i for i in range(start, len(lines)) if lines[i].strip() == "run: |")
+    indent = len(lines[run]) - len(lines[run].lstrip())
+    script = []
+    for line in lines[run + 1 :]:
+        if line.strip() and len(line) - len(line.lstrip()) <= indent:
+            break
+        script.append(line)
+    return textwrap.dedent("\n".join(script))
+
+
+class AndroidSigningTests(unittest.TestCase):
+    """Exercise release.yml's 'Sign and verify' step with stand-in SDK tools."""
+
+    OURS = "4f" * 32
+    OTHER = "c6" * 32
+    # Formats `apksigner verify --print-certs` writes in build-tools 36 and 37.
+    OLD = (
+        "Signer #1 certificate DN: CN=Tributary\n"
+        "Signer #1 certificate SHA-256 digest: {}\n"
+        "Signer #1 certificate SHA-1 digest: 00\n"
+    )
+    NEW = (
+        "V3.0 Signer: certificate DN: CN=Tributary\n"
+        "V3.0 Signer: certificate SHA-256 digest: {}\n"
+        "V3.0 Signer: certificate SHA-1 digest: 00\n"
+    )
+
+    def sign(self, certs, pin=OURS, verifies=True):
+        """Run the release signing step with a stub apksigner printing CERTS."""
+        with TemporaryDirectory(prefix="tributary-android-sign-") as scratch:
+            tmp = Path(scratch)
+            runner_temp = tmp / "runner-temp"
+            runner_temp.mkdir()
+            tools = tmp / "sdk/build-tools/37.0.0"
+            tools.mkdir(parents=True)
+            (tmp / "tributary-android-unsigned.apk").write_bytes(b"apk")
+            (runner_temp / "certs").write_text(certs)
+            zipalign = tools / "zipalign"
+            zipalign.write_text('#!/bin/sh\ncp "$4" "$5"\n')
+            zipalign.chmod(0o755)
+            apksigner = tools / "apksigner"
+            apksigner.write_text(
+                '#!/bin/sh\n'
+                'if [ "$1" = sign ]; then\n'
+                '  : > "$RUNNER_TEMP/signed"\n'
+                '  : > signed/tributary-android.apk\n'
+                '  exit 0\n'
+                'fi\n'
+                f'cat "$RUNNER_TEMP/certs"; exit {0 if verifies else 1}\n'
+            )
+            apksigner.chmod(0o755)
+            workflow = (REPOSITORY / ".github/workflows/release.yml").read_text()
+            (runner_temp / "sign.sh").write_text(run_step_script(workflow, "Sign and verify"))
+            stand_in = tmp.name
+            env = {
+                "PATH": os.environ["PATH"],
+                "ANDROID_HOME": str(tmp / "sdk"),
+                "BUILD_TOOLS": "37.0.0",
+                "RUNNER_TEMP": str(runner_temp),
+                "ANDROID_SIGNING_KEY": "a2V5",
+                "ANDROID_KEY_ALIAS": "tributary",
+                "ANDROID_KEYSTORE_PASSWORD": stand_in,
+                "ANDROID_KEY_PASSWORD": stand_in,
+                "ANDROID_SIGNING_CERT_SHA256": pin,
+            }
+            done = subprocess.run(  # nosec B603 -- checked-in workflow step on local fixtures
+                ["/bin/bash", "runner-temp/sign.sh"],
+                cwd=tmp,
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertFalse(
+                (runner_temp / "release.jks").exists(), "temporary keystore was left behind"
+            )
+            return done, (runner_temp / "signed").exists()
+
+    def test_release_accepts_36_and_37_output_for_pinned_certificate(self):
+        """Both apksigner 36 and 37 outputs pass when matching the pinned SHA-256."""
+        colons = ":".join(["4F"] * 32)
+        for form in (self.OLD, self.NEW):
+            for pin in (self.OURS, colons):
+                with self.subTest(form=form.splitlines()[1], pin=pin[:8]):
+                    done, signed = self.sign(form.format(self.OURS), pin=pin)
+                    self.assertEqual((done.returncode, signed), (0, True), done.stderr)
+            done, _ = self.sign(form.format(self.OTHER))
+            self.assertEqual(done.returncode, 1)
+            self.assertIn("is signed by certificate", done.stderr)
+
+    def test_release_refuses_multiple_unreadable_or_unverified_certificates(self):
+        """Fail closed on extra signers, unparseable/empty output, or verify error."""
+        cases = (
+            self.NEW.format(self.OURS) + self.OLD.format(self.OTHER),
+            self.NEW.format(self.OURS) + f"New kind: certificate SHA-256 digest: {self.OTHER}\n",
+            "nothing it can read\n",
+            "",
+        )
+        for certs in cases:
+            with self.subTest(certs=certs[:40]):
+                done, _ = self.sign(certs)
+                self.assertEqual(done.returncode, 1, done.stdout)
+        done, _ = self.sign(self.NEW.format(self.OURS), verifies=False)
+        self.assertNotEqual(done.returncode, 0)
 
 
 if __name__ == "__main__":

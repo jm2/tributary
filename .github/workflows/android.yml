@@ -34,7 +34,7 @@ jobs:
     env:
       ANDROID_HOME: /usr/local/lib/android/sdk
       # release.yml signs with the same version.
-      BUILD_TOOLS: "36.0.0"
+      BUILD_TOOLS: "37.0.0"
     strategy:
       fail-fast: false
       matrix:
