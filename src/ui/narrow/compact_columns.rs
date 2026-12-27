@@ -13,6 +13,7 @@ use super::TrackMenuSlot;
 use crate::ui::objects::{PlaylistOccurrenceState, TrackObject};
 use crate::ui::preferences::{self, AppConfig};
 use crate::ui::radio;
+use crate::ui::tracklist::ColumnWidths;
 
 /// Columns that stay. Title carries the second line.
 const COMPACT_COLUMNS: [&str; 2] = ["Title", "Time"];
@@ -21,7 +22,8 @@ pub(super) struct CompactColumns {
     column_view: gtk::ColumnView,
     title: gtk::ColumnViewColumn,
     wide_factory: Option<gtk::ListItemFactory>,
-    wide_width: Cell<i32>,
+    /// Holds the wide layout's widths while Title takes its text's.
+    widths: ColumnWidths,
     compact_factory: gtk::SignalListItemFactory,
     app_config: Rc<RefCell<AppConfig>>,
     active_source_key: Rc<RefCell<String>>,
@@ -32,6 +34,7 @@ pub(super) struct CompactColumns {
 impl CompactColumns {
     pub(super) fn new(
         column_view: &gtk::ColumnView,
+        widths: &ColumnWidths,
         app_config: &Rc<RefCell<AppConfig>>,
         active_source_key: &Rc<RefCell<String>>,
         track_menu: &TrackMenuSlot,
@@ -42,7 +45,7 @@ impl CompactColumns {
         let this = Rc::new(Self {
             column_view: column_view.clone(),
             wide_factory: title.factory(),
-            wide_width: Cell::new(title.fixed_width()),
+            widths: widths.clone(),
             title,
             compact_factory: two_line_factory(column_view, track_menu),
             app_config: Rc::clone(app_config),
@@ -70,13 +73,14 @@ impl CompactColumns {
             return;
         }
         if enabled {
-            self.wide_width.set(self.title.fixed_width());
-            self.title.set_fixed_width(-1);
+            self.widths.set_compact(true);
+            self.widths.quietly(|| self.title.set_fixed_width(-1));
             self.title.set_factory(Some(&self.compact_factory));
             self.hide_extra_columns();
         } else {
             self.title.set_factory(self.wide_factory.as_ref());
-            self.title.set_fixed_width(self.wide_width.get());
+            // Title and any column dragged meanwhile get their widths back.
+            self.widths.set_compact(false);
             let radio = radio::radio_view_origin(&self.active_source_key.borrow()).is_some();
             radio::apply_radio_columns(&self.column_view, radio);
             if !radio {

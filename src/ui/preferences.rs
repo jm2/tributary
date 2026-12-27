@@ -103,6 +103,49 @@ fn normalize_column_keys(keys: &mut Vec<String>) {
     *keys = ids;
 }
 
+/// The widths, in pixels, a tracklist column can be given back. A dragged
+/// width outside them is saved at the nearer end; a saved one outside them,
+/// say from a hand-edited file, is applied at the nearer end.
+pub const COLUMN_WIDTHS: std::ops::RangeInclusive<i32> = 24..=4000;
+
+/// Rewrite persisted column-width keys as stable IDs, as
+/// [`normalize_column_keys`] does for the order, and bring each width within
+/// [`COLUMN_WIDTHS`]. An unknown key is dropped; where a legacy title and its
+/// ID both appear, the ID's width wins.
+fn normalize_column_widths(widths: &mut std::collections::BTreeMap<String, i32>) {
+    let mut normalized = std::collections::BTreeMap::new();
+    let (exact, legacy): (Vec<_>, Vec<_>) = std::mem::take(widths)
+        .into_iter()
+        .partition(|(key, _)| ALL_COLUMNS.contains(&key.as_str()));
+    for (key, width) in exact.into_iter().chain(legacy) {
+        if let Some(id) = column_id_from_persisted(&key) {
+            normalized
+                .entry(id.to_string())
+                .or_insert_with(|| width.clamp(*COLUMN_WIDTHS.start(), *COLUMN_WIDTHS.end()));
+        }
+    }
+    *widths = normalized;
+}
+
+/// Read a column-width map without letting a bad entry discard the rest of
+/// the configuration: a value that isn't a map reads as empty, and an entry
+/// whose width isn't a whole number of pixels is dropped.
+fn deserialize_column_widths<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<std::collections::BTreeMap<String, i32>, D::Error> {
+    let value = serde_json::Value::deserialize(deserializer)?;
+    let Some(entries) = value.as_object() else {
+        if !value.is_null() {
+            warn!(%value, "Ignoring saved column widths that aren't a map");
+        }
+        return Ok(std::collections::BTreeMap::new());
+    };
+    Ok(entries
+        .iter()
+        .filter_map(|(key, width)| Some((key.clone(), i32::try_from(width.as_i64()?).ok()?)))
+        .collect())
+}
+
 // ── Persisted configuration ─────────────────────────────────────────────
 
 /// Application configuration persisted to `config.json`.
@@ -119,6 +162,15 @@ pub struct AppConfig {
     /// across restarts.
     #[serde(default = "default_column_order")]
     pub column_order: Vec<String>,
+    /// Tracklist column widths the user dragged, by stable column ID. A
+    /// column without one has its built-in width.
+    #[serde(default, deserialize_with = "deserialize_column_widths")]
+    pub column_widths: std::collections::BTreeMap<String, i32>,
+    /// The same for the radio views, which show some of those columns
+    /// retitled (Artist as Country, Album as State/Province). A column
+    /// without one has its music width.
+    #[serde(default, deserialize_with = "deserialize_column_widths")]
+    pub radio_column_widths: std::collections::BTreeMap<String, i32>,
     /// One-time evolution marker for newly introduced tracklist columns.
     /// Zero identifies configurations written before this field existed.
     #[serde(default)]
@@ -436,6 +488,8 @@ impl Default for AppConfig {
                 .map(str::to_string)
                 .collect(),
             column_order: default_column_order(),
+            column_widths: std::collections::BTreeMap::new(),
+            radio_column_widths: std::collections::BTreeMap::new(),
             column_schema_version: CURRENT_COLUMN_SCHEMA_VERSION,
             library_paths: default_library_paths(),
             pending_root_reauthorizations: Vec::new(),
@@ -796,6 +850,8 @@ fn parse_config(raw: &str) -> Result<AppConfig, serde_json::Error> {
 fn migrate_column_schema(config: &mut AppConfig) {
     normalize_column_keys(&mut config.visible_columns);
     normalize_column_keys(&mut config.column_order);
+    normalize_column_widths(&mut config.column_widths);
+    normalize_column_widths(&mut config.radio_column_widths);
     if config.column_schema_version >= CURRENT_COLUMN_SCHEMA_VERSION {
         return;
     }
@@ -864,7 +920,7 @@ impl ConfigSaveQueue {
         Self::with_writer(config, std::rc::Rc::new(save_config))
     }
 
-    fn with_writer(
+    pub(super) fn with_writer(
         config: std::rc::Rc<std::cell::RefCell<AppConfig>>,
         write: std::rc::Rc<dyn Fn(&AppConfig) -> bool>,
     ) -> Self {
@@ -903,6 +959,8 @@ impl ConfigSaveQueue {
 #[derive(Clone)]
 pub struct LayoutTargets {
     pub column_view: gtk::ColumnView,
+    /// The tracklist's column widths, which Reset to Defaults puts back.
+    pub column_widths: super::tracklist::ColumnWidths,
     pub browser_box: gtk::Box,
     pub active_source_key: std::rc::Rc<std::cell::RefCell<String>>,
 }
@@ -1110,6 +1168,8 @@ fn reset_columns_button(
                 .map(str::to_string)
                 .collect();
             cfg.column_order = default_column_order();
+            cfg.column_widths.clear();
+            cfg.radio_column_widths.clear();
         }
         for (id, check) in &checks {
             check.set_active(DEFAULT_VISIBLE.contains(&id.as_str()));
@@ -1117,8 +1177,10 @@ fn reset_columns_button(
         let cfg = config.borrow();
         layout.show_columns(&cfg.visible_columns);
         apply_column_order(&layout.column_view, &cfg.column_order);
+        drop(cfg);
+        layout.column_widths.show_saved();
         saves.schedule();
-        info!("Column visibility and order reset to defaults");
+        info!("Column visibility, order and widths reset to defaults");
     });
     reset_btn
 }
@@ -2670,6 +2732,45 @@ mod tests {
     }
 
     #[test]
+    fn column_widths_load_by_id_within_bounds_and_never_cost_the_rest() {
+        let config = parse_config(
+            r#"{"library_paths":["/music"],
+                "column_widths":{"Bewertung":90,"Rating":110,"Title":300,"Lyrics":80,
+                    "Album":5,"Genre":99999,"Year":"wide","Plays":12.5,"Time":-3000000000},
+                "radio_column_widths":[1,2]}"#,
+        )
+        .expect("a bad width doesn't fail the file");
+        assert_eq!(config.library_paths, ["/music"]);
+        let widths: Vec<(&str, i32)> = config
+            .column_widths
+            .iter()
+            .map(|(id, width)| (id.as_str(), *width))
+            .collect();
+        assert_eq!(
+            widths,
+            [
+                ("Album", 24),
+                ("Genre", 4000),
+                ("Rating", 110),
+                ("Title", 300)
+            ],
+            "the ID wins over its legacy title, and unknown or non-whole widths are dropped"
+        );
+        assert!(config.radio_column_widths.is_empty());
+
+        // A legacy title alone maps to its ID.
+        let legacy = parse_config(r#"{"radio_column_widths":{"Bewertung":90}}"#).expect("valid");
+        assert_eq!(legacy.radio_column_widths.get("Rating"), Some(&90));
+
+        // Earlier files have none, and the maps round-trip.
+        let earlier = parse_config(r#"{"library_paths":["/music"]}"#).expect("valid");
+        assert!(earlier.column_widths.is_empty() && earlier.radio_column_widths.is_empty());
+        let round_trip =
+            parse_config(&serde_json::to_string(&config).expect("serialize")).expect("valid");
+        assert_eq!(round_trip.column_widths, config.column_widths);
+    }
+
+    #[test]
     fn current_column_config_preserves_an_intentionally_hidden_rating() {
         let mut config = AppConfig {
             visible_columns: vec!["Title".to_string()],
@@ -3007,13 +3108,31 @@ pub mod widget_tests {
     /// rust-i18n's current locale is process-global and tests run in
     /// parallel.
     fn german_tracklist() -> gtk::ColumnView {
+        german_tracklist_and_widths().0
+    }
+
+    /// A tracklist titled in German, and its column widths.
+    fn german_tracklist_and_widths() -> (gtk::ColumnView, crate::ui::tracklist::ColumnWidths) {
         let (admission, _commands) =
             crate::ui::library_commands::LibraryCommandAdmission::channel();
-        let (_, _, _, column_view, _, _) = crate::ui::tracklist::build_tracklist(&[], admission);
+        let (_, _, _, column_view, _, _, widths) =
+            crate::ui::tracklist::build_tracklist(&[], admission);
         for (_, column, id) in identified_columns(&column_view) {
             column.set_title(Some(&column_title(&id, "de")));
         }
-        column_view
+        (column_view, widths)
+    }
+
+    /// Layout targets around a German tracklist and `browser_box`, showing
+    /// the source `source_key`.
+    fn layout_targets(browser_box: &gtk::Box, source_key: &str) -> super::LayoutTargets {
+        let (column_view, column_widths) = german_tracklist_and_widths();
+        super::LayoutTargets {
+            column_view,
+            column_widths,
+            browser_box: browser_box.clone(),
+            active_source_key: Rc::new(RefCell::new(source_key.to_string())),
+        }
     }
 
     fn visible_ids(column_view: &gtk::ColumnView) -> Vec<String> {
@@ -3035,7 +3154,7 @@ pub mod widget_tests {
     pub fn column_state_is_keyed_by_id_under_a_non_english_locale() {
         let (admission, _commands) =
             crate::ui::library_commands::LibraryCommandAdmission::channel();
-        let (_, _, _, built, _, _) = crate::ui::tracklist::build_tracklist(&[], admission);
+        let (_, _, _, built, _, _, _) = crate::ui::tracklist::build_tracklist(&[], admission);
         let locale = rust_i18n::locale();
         assert_eq!(read_column_order(&built), ALL_COLUMNS);
         for (_, column, id) in identified_columns(&built) {
@@ -3087,15 +3206,9 @@ pub mod widget_tests {
     /// config: the station columns and the hidden browser stay as the radio
     /// view set them.
     pub fn preference_toggles_leave_the_radio_layout_alone() {
-        let column_view = german_tracklist();
         let row = PaneRow::build();
-        let layout = super::LayoutTargets {
-            column_view: column_view.clone(),
-            browser_box: row.browser_box.clone(),
-            active_source_key: std::rc::Rc::new(std::cell::RefCell::new(
-                crate::ui::radio::TOP_VOTE_SOURCE_KEY.to_string(),
-            )),
-        };
+        let layout = layout_targets(&row.browser_box, crate::ui::radio::TOP_VOTE_SOURCE_KEY);
+        let column_view = layout.column_view.clone();
         crate::ui::radio::apply_radio_columns(&column_view, true);
         row.browser_box.set_visible(false);
         let radio_columns = visible_ids(&column_view);
@@ -3148,6 +3261,33 @@ pub mod widget_tests {
                 Some(column_title(&id, &locale).as_str())
             );
         }
+    }
+
+    /// Reset to Defaults puts back the built column widths, the radio
+    /// views' too, along with the order.
+    pub fn reset_puts_back_the_built_column_widths() {
+        let mut saved = AppConfig::default();
+        saved.column_widths.insert("Artist".to_string(), 333);
+        saved.radio_column_widths.insert("Artist".to_string(), 120);
+        saved.column_order.reverse();
+        let config = Rc::new(RefCell::new(saved));
+        let saves = ConfigSaveQueue::with_writer(config.clone(), Rc::new(|_: &AppConfig| true));
+        let layout = layout_targets(&PaneRow::build().browser_box, "local");
+        layout
+            .column_widths
+            .persist(config.clone(), saves.clone(), Rc::new(|| Some(false)));
+        let artist = column_by_id(&layout.column_view, "Artist");
+        assert_eq!(artist.fixed_width(), 333);
+
+        let reset =
+            super::reset_columns_button(&config, &saves, &layout, &[], &rust_i18n::locale());
+        reset.emit_clicked();
+        let cfg = config.borrow();
+        assert!(cfg.column_widths.is_empty() && cfg.radio_column_widths.is_empty());
+        assert_eq!(cfg.column_order, super::default_column_order());
+        assert_eq!(artist.fixed_width(), 180);
+        drop(cfg);
+        saves.flush();
     }
 
     /// Every descendant of `root` of type `T`, in tree order.
@@ -3251,11 +3391,7 @@ pub mod widget_tests {
             ..AppConfig::default()
         }));
         let saves = ConfigSaveQueue::with_writer(config.clone(), Rc::new(|_: &AppConfig| true));
-        let layout = super::LayoutTargets {
-            column_view: german_tracklist(),
-            browser_box: PaneRow::build().browser_box,
-            active_source_key: Rc::new(RefCell::new("local".to_string())),
-        };
+        let layout = layout_targets(&PaneRow::build().browser_box, "local");
         let parent = adw::ApplicationWindow::builder().build();
         let locales = rust_i18n::available_locales!();
         assert_eq!(locales.len(), 13, "every catalog is checked");
@@ -3333,11 +3469,7 @@ pub mod widget_tests {
         // Keep one save armed so the edits below never start a save timer.
         assert!(saves.request());
         let panes = PaneRow::build();
-        let layout = super::LayoutTargets {
-            column_view: german_tracklist(),
-            browser_box: panes.browser_box.clone(),
-            active_source_key: Rc::new(RefCell::new("local".to_string())),
-        };
+        let layout = layout_targets(&panes.browser_box, "local");
         let calls: Rc<RefCell<Vec<String>>> = Rc::default();
         let (grouping, artwork, size) = (calls.clone(), calls.clone(), calls.clone());
         let [panes_group, rows_group] = super::browser_views_groups(

@@ -28,7 +28,7 @@ const PLAYING_ROW_CLASS: &str = "playing-row";
 const MARKER_CLASS: &str = "playing-marker";
 
 /// The marker column's width: a symbolic icon and the cell's padding.
-const MARKER_COLUMN_WIDTH: i32 = 28;
+pub(super) const MARKER_COLUMN_WIDTH: i32 = 28;
 
 /// Keeps the playing row marked in the track list.
 pub struct PlayingRow {
@@ -425,7 +425,7 @@ pub mod widget_tests {
             })
             .collect();
         let (admission, _commands) = LibraryCommandAdmission::channel();
-        let (outer, store, _, column_view, sort_model, _) = build_tracklist(&rows, admission);
+        let (outer, store, _, column_view, sort_model, _, _) = build_tracklist(&rows, admission);
         apply_column_visibility(&column_view, &["Title".to_string()]);
         let row_items = Rc::new(RefCell::new(Vec::new()));
         {

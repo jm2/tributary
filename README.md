@@ -40,7 +40,7 @@ Tributary provides a unified interface for managing and streaming music from mul
 | Manual server addition/deletion with `servers.json` persistence | ✅ |
 | Internet Radio (Top Clicked, Top Voted, Stations Near Me) | ✅ |
 | Tiered geo-location (geo-distance → state → country) | ✅ |
-| Column drag-and-drop reordering with persistence | ✅ |
+| Column drag-and-drop reordering and resizing with persistence | ✅ |
 | Regular & smart playlists (iTunes-style rules) | ✅ Regular playlists may include remote tracks |
 | Drag and drop tracks onto playlists | ✅ |
 | Drag tracks out to a file manager | ✅ Copies local library files only |
@@ -636,6 +636,10 @@ panes** above the tracklist to filter by Genre → Artist → Album, or browse t
 In the folder pane, double-click a root or directory to descend (Enter works on the focused row
 too), and use the `…` row to go back up one level.
 Click any column header to sort; click again to reverse; click a third time to clear the sort.
+Drag the edge of a column header to resize the column, or the header itself to move the column.
+Tributary remembers column widths and order, and the internet radio lists keep widths of their own.
+Drag the dividers beside the sidebar and below the browser to resize them; Tributary remembers
+where they are.
 
 Drag selected tracks into a file manager window to copy their files there. Only tracks from your
 local library offer files: if the selection includes a server, radio, or removable-media track,
@@ -911,7 +915,7 @@ Open **Preferences** from the hamburger menu (☰) to:
 - Reauthorize a library folder
 - Choose the folder that downloaded tracks are saved to (see [Downloading Remote Tracks](#downloading-remote-tracks))
 - Toggle browser panes (Genre, Artist, Album, Folder) and choose the Album pane's artwork size
-- Show/hide tracklist columns
+- Show/hide tracklist columns, or reset their visibility, order, and widths to the defaults
 - Turn the location lookup for Stations Near Me on or off (see [Internet Radio](#internet-radio))
 - Import ratings, play counts, and playlists from Rhythmbox (see
   [Importing from Rhythmbox](#importing-from-rhythmbox))
