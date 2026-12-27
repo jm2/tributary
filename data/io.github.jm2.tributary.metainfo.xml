@@ -41,6 +41,12 @@
 
   <content_rating type="oars-1.1" />
 
+  <!-- Flathub and software centres draw the app's banner in these colours. -->
+  <branding>
+    <color type="primary" scheme_preference="light">#99c1f1</color>
+    <color type="primary" scheme_preference="dark">#1a5fb4</color>
+  </branding>
+
   <screenshots>
     <screenshot type="default">
       <image>https://raw.githubusercontent.com/jm2/tributary/main/data/screenshot.png</image>

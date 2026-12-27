@@ -45,9 +45,10 @@ and hardware checks, listed as V5 in [`task.md`](task.md).
    after that: the library must first record which fields came from tags, so a title taken from
    the file name is never scrobbled. The [Last.fm design](lastfm-scrobbling.md) records the
    privacy and consent rules.
-2. **Flathub ([#266]).** The application ID now matches the repository, as Flathub requires. What's
-   left is the submission: a Flathub repository with the manifest and generated Cargo sources,
-   and answers to the review's questions about the drive-access permissions.
+2. **Flathub ([#266]).** The application ID matches the repository, the metainfo is ready, and
+   `build-aux/flatpak/make-flathub-manifest.py` writes the submission manifest and Cargo sources
+   for a release tag. What's left is the submission itself and the review; see
+   [flathub.md](flathub.md), which also explains each permission.
 
 ## Waiting for a decision
 
