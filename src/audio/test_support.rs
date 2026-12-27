@@ -1,5 +1,5 @@
-//! Shared GStreamer test support: the playbin test lock and process-isolated
-//! protected playback.
+//! Shared GStreamer test support: the playbin test lock, failure
+//! diagnostics, and process-isolated protected playback.
 //!
 //! Native GStreamer plugins and GLib's default main context are process-global.
 //! Running the protected-playback proof in a dedicated, bounded test process
@@ -7,9 +7,12 @@
 //! broken plugin that hangs during discovery, preroll, or teardown.
 
 use std::collections::BTreeMap;
-use std::process::Command;
+use std::fmt::Write as _;
+use std::io::Read;
+use std::path::Path;
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{mpsc, Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use axum::body::Body;
@@ -55,6 +58,74 @@ pub fn playbin_test_lock() -> MutexGuard<'static, ()> {
         .unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Environment variable naming the directory GStreamer writes `.dot`
+/// pipeline graphs to. Unset, [`dump_pipeline_graph`] writes nothing.
+const DOT_DIR_ENV: &str = "GST_DEBUG_DUMP_DOT_DIR";
+
+/// Write `bin`'s graph to `$GST_DEBUG_DUMP_DOT_DIR/<name>.dot` for a failing
+/// test, and describe the outcome for its panic message.
+///
+/// `name` must be a bare file stem. The macOS CI job and the flaky-test probe
+/// workflow set the variable and upload the directory when tests fail;
+/// locally, set it to capture a graph.
+pub fn dump_pipeline_graph(bin: &gst::Bin, name: &str) -> String {
+    let Some(dir) = std::env::var_os(DOT_DIR_ENV).filter(|dir| !dir.is_empty()) else {
+        return format!("not written ({DOT_DIR_ENV} is unset)");
+    };
+    let path = Path::new(&dir).join(format!("{name}.dot"));
+    // GStreamer reads the directory once, at init, and silently skips the
+    // dump if it cannot create the file; report what actually happened.
+    let _ = std::fs::remove_file(&path);
+    bin.debug_to_dot_file(gst::DebugGraphDetails::ALL, name);
+    if path.is_file() {
+        format!("written to {}", path.display())
+    } else {
+        format!("GStreamer did not write {}", path.display())
+    }
+}
+
+/// `bin`'s own state, then each descendant still changing state, as
+/// `name (factory): CURRENT -> PENDING`. Bounded so a large graph cannot
+/// swamp the panic message; the `.dot` dump has the rest.
+pub fn describe_pipeline_states(bin: &gst::Bin) -> String {
+    const LIMIT: usize = 24;
+    let describe = |element: &gst::Element| {
+        let (result, current, pending) = element.state(gst::ClockTime::ZERO);
+        let factory = element
+            .factory()
+            .map_or_else(|| "?".to_owned(), |factory| factory.name().to_string());
+        let result = match result {
+            Ok(success) => format!("{success:?}"),
+            Err(_) => "Failure".to_owned(),
+        };
+        format!(
+            "{} ({factory}): {current:?} -> {pending:?} [{result}]",
+            element.name()
+        )
+    };
+
+    let mut summary = describe(bin.upcast_ref::<gst::Element>());
+    let mut unsettled = 0_usize;
+    for element in bin.iterate_recurse().into_iter().filter_map(Result::ok) {
+        let (_, _, pending) = element.state(gst::ClockTime::ZERO);
+        if pending == gst::State::VoidPending {
+            continue;
+        }
+        unsettled += 1;
+        if unsettled <= LIMIT {
+            let _ = write!(summary, "; {}", describe(&element));
+        }
+    }
+    match unsettled {
+        0 => summary.push_str("; no descendant is changing state"),
+        count if count > LIMIT => {
+            let _ = write!(summary, "; and {} more changing state", count - LIMIT);
+        }
+        _ => {}
+    }
+    summary
+}
+
 const CHILD_MARKER: &str = "TRIBUTARY_PROTECTED_GSTREAMER_CHILD";
 const CHILD_MARKER_VALUE: &str = "tributary-protected-gstreamer-child-v1";
 const CHILD_SENTINEL: &str = "TRIBUTARY_PROTECTED_GSTREAMER_SENTINEL";
@@ -71,10 +142,17 @@ pub struct ProtectedStreamCase {
 }
 
 impl ProtectedStreamCase {
-    pub fn new(request: ResolvedHttpRequest, expected_path: impl Into<String>) -> Self {
+    /// `label` names the backend (e.g. `"DAAP"`) in failure messages; it must
+    /// not carry request material.
+    pub fn new(
+        label: &'static str,
+        request: ResolvedHttpRequest,
+        expected_path: impl Into<String>,
+    ) -> Self {
         Self {
             request,
             expected: ExpectedRequest {
+                label,
                 path: expected_path.into(),
                 query_pairs: Vec::new(),
                 required_headers: Vec::new(),
@@ -153,32 +231,91 @@ where
         // Keep plugin discovery inside the deadline-owned child instead of
         // leaving a hung gst-plugin-scanner grandchild behind after kill().
         .env("GST_REGISTRY_FORK", "no")
-        .env("RUST_TEST_THREADS", "1");
+        .env("RUST_TEST_THREADS", "1")
+        // Capture the child's output so a failure report carries the child's
+        // own panic message instead of leaving it interleaved with parallel
+        // tests' output elsewhere in the log.
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
 
     let mut child = child
         .spawn()
         .expect("spawn isolated protected GStreamer test");
+    let stdout = drain_pipe(child.stdout.take());
+    let stderr = drain_pipe(child.stderr.take());
     let deadline = Instant::now() + CHILD_DEADLINE;
     let status = loop {
         match child.try_wait().expect("poll protected GStreamer child") {
-            Some(status) => break status,
+            Some(status) => break Some(status),
             None if Instant::now() < deadline => {
                 std::thread::sleep(Duration::from_millis(50));
             }
             None => {
                 let _ = child.kill();
                 let _ = child.wait();
-                panic!("isolated protected GStreamer test exceeded its process deadline");
+                break None;
             }
         }
     };
+    let stdout = collect_pipe(&stdout);
+    let stderr = collect_pipe(&stderr);
 
     let sentinel_ok =
         std::fs::read(&sentinel).is_ok_and(|contents| contents == b"protected-gstreamer-ok");
-    assert!(
-        status.success() && sentinel_ok,
-        "isolated protected GStreamer test failed"
+    let verdict = match status {
+        None => format!(
+            "isolated protected GStreamer test exceeded its {}s process deadline",
+            CHILD_DEADLINE.as_secs()
+        ),
+        Some(status) if status.success() && sentinel_ok => {
+            // libtest captures these and shows them only with --nocapture.
+            print!("{stdout}");
+            eprint!("{stderr}");
+            return;
+        }
+        Some(status) => format!(
+            "isolated protected GStreamer test failed ({status}, success sentinel {})",
+            if sentinel_ok { "written" } else { "missing" }
+        ),
+    };
+    panic!(
+        "{verdict}\n\
+         ---- child stdout ----\n{stdout}\n\
+         ---- child stderr ----\n{stderr}\n\
+         ---- end of child output ----"
     );
+}
+
+/// Read a child pipe to its end on a helper thread, so a chatty child can
+/// never block on a full pipe while the parent waits for it to exit.
+fn drain_pipe(pipe: Option<impl Read + Send + 'static>) -> mpsc::Receiver<Vec<u8>> {
+    let (sender, receiver) = mpsc::channel();
+    if let Some(mut pipe) = pipe {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let _ = pipe.read_to_end(&mut bytes);
+            let _ = sender.send(bytes);
+        });
+    }
+    receiver
+}
+
+/// The output [`drain_pipe`] read, keeping only the tail of a huge stream
+/// (e.g. under `GST_DEBUG`). The bounded wait covers a grandchild that
+/// inherited the pipe and outlived the child.
+fn collect_pipe(receiver: &mpsc::Receiver<Vec<u8>>) -> String {
+    const TAIL_BYTES: usize = 64 * 1024;
+    let Ok(bytes) = receiver.recv_timeout(Duration::from_secs(5)) else {
+        return "<not collected: the pipe stayed open after the child exited>".to_owned();
+    };
+    if bytes.len() <= TAIL_BYTES {
+        return String::from_utf8_lossy(&bytes).into_owned();
+    }
+    let omitted = bytes.len() - TAIL_BYTES;
+    format!(
+        "<first {omitted} bytes omitted>\n{}",
+        String::from_utf8_lossy(&bytes[omitted..])
+    )
 }
 
 struct RemoveFileOnDrop(std::path::PathBuf);
@@ -232,6 +369,7 @@ fn child_user_state_sandbox() -> (tempfile::TempDir, Vec<(&'static str, std::pat
 }
 
 struct ExpectedRequest {
+    label: &'static str,
     path: String,
     query_pairs: Vec<(String, String)>,
     required_headers: Vec<(HeaderName, HeaderValue)>,
@@ -386,6 +524,7 @@ where
     });
 
     for (index, request) in requests.into_iter().enumerate() {
+        let label = fixture_state.expected[index].label;
         let generation = PlayerEventGeneration::from_raw(
             u64::try_from(index + 1).expect("case generation fits u64"),
         );
@@ -396,24 +535,45 @@ where
             .len();
         let decoded_buffers_before = decoded_buffers.load(Ordering::SeqCst);
 
+        let load_started = Instant::now();
         player.load_resolved(request);
         let ticket = player.playbin.property::<String>("uri");
         assert!(
             is_protected_loopback_ticket_uri(&ticket),
-            "player did not receive an opaque protected loopback ticket"
+            "{label}: player did not receive an opaque protected loopback ticket"
         );
         assert!(
             fixture_state.expected[index]
                 .private_values
                 .iter()
                 .all(|value| !value.is_empty() && !ticket.contains(value)),
-            "private request material escaped into the GStreamer-facing ticket"
+            "{label}: private request material escaped into the GStreamer-facing ticket"
         );
 
-        wait_for_generation_eos(&context, &events, generation);
+        let progress = wait_for_generation_eos(&context, &events, generation);
+        if !progress.ended {
+            let request_observation =
+                observed.lock().unwrap_or_else(|poison| poison.into_inner())[index];
+            panic!(
+                "{}",
+                stalled_case_report(
+                    label,
+                    generation,
+                    load_started.elapsed(),
+                    &progress,
+                    decoded_buffers.load(Ordering::SeqCst) - decoded_buffers_before,
+                    request_observation,
+                    &player.playbin,
+                )
+            );
+        }
+        assert!(
+            progress.buffering,
+            "{label}: protected player did not emit Buffering"
+        );
         assert!(
             decoded_buffers.load(Ordering::SeqCst) > decoded_buffers_before,
-            "protected player reached end-of-stream without a decoded audio buffer"
+            "{label}: protected player reached end-of-stream without a decoded audio buffer"
         );
 
         let source_observations = source_observations
@@ -424,7 +584,7 @@ where
                 .iter()
                 .copied()
                 .any(SourceObservation::policy_is_complete),
-            "protected GStreamer source did not retain the enforced direct policy"
+            "{label}: protected GStreamer source did not retain the enforced direct policy"
         );
         drop(source_observations);
 
@@ -432,7 +592,7 @@ where
             observed.lock().unwrap_or_else(|poison| poison.into_inner())[index];
         assert!(
             request_observation.invalid_count == 0 && request_observation.get_count > 0,
-            "protected upstream request did not match its backend contract"
+            "{label}: protected upstream request did not match its backend contract"
         );
     }
 
@@ -454,52 +614,136 @@ where
     runtime.shutdown_timeout(Duration::from_secs(5));
 }
 
+/// What one case's player events showed before end-of-stream, an error, a
+/// closed channel, or [`CASE_DEADLINE`].
+#[derive(Default)]
+struct CaseProgress {
+    buffering: bool,
+    ended: bool,
+    /// The `Error` event's message: fixed, URL-free UI text.
+    error: Option<String>,
+    channel_closed: bool,
+    events: usize,
+    last_state: Option<PlayerState>,
+    /// `(position_ms, duration_ms)` from the last `PositionChanged`.
+    last_position: Option<(u64, u64)>,
+}
+
+impl CaseProgress {
+    fn finished(&self) -> bool {
+        self.ended || self.error.is_some() || self.channel_closed
+    }
+}
+
 fn wait_for_generation_eos(
     context: &glib::MainContext,
     events: &async_channel::Receiver<PlayerEvent>,
     generation: PlayerEventGeneration,
-) {
+) -> CaseProgress {
     let deadline = Instant::now() + CASE_DEADLINE;
-    let mut buffering = false;
-    let mut ended = false;
+    let mut progress = CaseProgress::default();
 
-    while Instant::now() < deadline && !ended {
+    while Instant::now() < deadline && !progress.finished() {
         for _ in 0..64 {
             if !context.iteration(false) {
                 break;
             }
         }
-        loop {
+        while !progress.finished() {
             match events.try_recv() {
                 Ok(event) => {
                     if event.generation() != generation {
                         continue;
                     }
+                    progress.events += 1;
                     match event {
-                        PlayerEvent::StateChanged {
-                            state: PlayerState::Buffering,
-                            ..
-                        } => buffering = true,
-                        PlayerEvent::TrackEnded { .. } => ended = true,
-                        PlayerEvent::Error { .. } => {
-                            panic!("protected player emitted an error before end-of-stream");
+                        PlayerEvent::StateChanged { state, .. } => {
+                            progress.buffering |= state == PlayerState::Buffering;
+                            progress.last_state = Some(state);
                         }
-                        PlayerEvent::StateChanged { .. } | PlayerEvent::PositionChanged { .. } => {}
+                        PlayerEvent::PositionChanged {
+                            position_ms,
+                            duration_ms,
+                            ..
+                        } => progress.last_position = Some((position_ms, duration_ms)),
+                        PlayerEvent::TrackEnded { .. } => progress.ended = true,
+                        PlayerEvent::Error { message, .. } => progress.error = Some(message),
                     }
                 }
                 Err(async_channel::TryRecvError::Empty) => break,
-                Err(async_channel::TryRecvError::Closed) => {
-                    panic!("player event channel closed unexpectedly");
-                }
+                Err(async_channel::TryRecvError::Closed) => progress.channel_closed = true,
             }
         }
-        if !ended {
+        if !progress.finished() {
             std::thread::sleep(Duration::from_millis(5));
         }
     }
+    progress
+}
 
-    assert!(buffering, "protected player did not emit Buffering");
-    assert!(ended, "protected player did not reach end-of-stream");
+/// The panic message for a case that did not reach end-of-stream, after
+/// dumping the pipeline graph (jm2/tributary#512). Everything here is
+/// either fixture-generic or GStreamer's opaque loopback ticket view, never
+/// the backend request's private material.
+fn stalled_case_report(
+    label: &str,
+    generation: PlayerEventGeneration,
+    elapsed: Duration,
+    progress: &CaseProgress,
+    decoded_buffers: usize,
+    request: RequestObservation,
+    playbin: &gst::Element,
+) -> String {
+    let outcome = if let Some(message) = &progress.error {
+        format!("emitted Error {message:?} before end-of-stream")
+    } else if progress.channel_closed {
+        "lost its event channel before end-of-stream".to_owned()
+    } else {
+        format!(
+            "did not reach end-of-stream within {}s",
+            CASE_DEADLINE.as_secs()
+        )
+    };
+    let last_state = progress
+        .last_state
+        .map_or_else(|| "none".to_owned(), |state| format!("{state:?}"));
+    let last_position = progress.last_position.map_or_else(
+        || "none".to_owned(),
+        |(position, duration)| format!("{position} ms of {duration} ms"),
+    );
+    let (states, graph) = playbin.downcast_ref::<gst::Bin>().map_or_else(
+        || ("not a bin".to_owned(), "not written (not a bin)".to_owned()),
+        |bin| {
+            let name = format!(
+                "tributary-protected-{}-generation-{}",
+                label.to_ascii_lowercase(),
+                generation.as_raw()
+            );
+            (
+                describe_pipeline_states(bin),
+                dump_pipeline_graph(bin, &name),
+            )
+        },
+    );
+    [
+        format!("{label} protected stream {outcome}"),
+        format!("load generation: {}", generation.as_raw()),
+        format!("elapsed since load: {elapsed:.3?}"),
+        format!("last StateChanged: {last_state}"),
+        format!("last PositionChanged: {last_position}"),
+        format!(
+            "events for this generation: {} (Buffering seen: {})",
+            progress.events, progress.buffering
+        ),
+        format!("decoded buffers since load: {decoded_buffers}"),
+        format!(
+            "upstream fixture requests: {} GET, {} HEAD, {} invalid",
+            request.get_count, request.head_count, request.invalid_count
+        ),
+        format!("pipeline states: {states}"),
+        format!("pipeline graph: {graph}"),
+    ]
+    .join("\n  ")
 }
 
 fn string_property(element: &gst::Element, name: &str) -> Option<String> {
