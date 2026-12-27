@@ -87,10 +87,11 @@ use the stored URL without a request, and none of them can play a radio stream.
    - It passes the public stream locator check.
    - It doesn't name another `.pls`, `.m3u`, `.xspf` or `.asx` playlist. Indirection stops at one
      level: a nested playlist is skipped, never fetched.
-   - It isn't on this machine or the local network unless the playlist was too. "Local" covers
+   - It isn't on this machine or the local network unless the playlist was too, meaning both the
+     saved address and the address it was served from after redirects are local. "Local" covers
      loopback, private, link-local, carrier-grade NAT, unspecified and broadcast addresses,
-     `localhost`, and `.local`. Without this rule, a public playlist could point playback at a
-     device on the user's LAN.
+     `localhost`, and `.local`. Without this rule, a public playlist, or a local address that
+     redirects to one, could point playback at a device on the user's LAN.
 
 If no entry qualifies, or the body is refused, playback stops with the usual "could not play"
 handling, and the station stays saved.

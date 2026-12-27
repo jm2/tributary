@@ -78,6 +78,7 @@ async fn resolve_with(
     };
 
     let response = send_bounded(client, station_url.clone(), policy.timeout).await?;
+    let playlist_is_local = served_from_local_network(&station_url, response.url());
     let content_type = response
         .headers()
         .get(CONTENT_TYPE)
@@ -94,7 +95,7 @@ async fn resolve_with(
     let body = read_bounded(response, policy.max_body_bytes, policy.timeout).await?;
     match parse_station_playlist(&body, Some(format)) {
         Ok(ParsedPlaylist::Hls) => Ok(station_url),
-        Ok(ParsedPlaylist::Entries(entries)) => first_playable_entry(&station_url, &entries)
+        Ok(ParsedPlaylist::Entries(entries)) => first_playable_entry(playlist_is_local, &entries)
             .ok_or_else(|| {
                 debug!("Station playlist names no playable stream");
                 RadioClientError::InvalidResponse
@@ -106,10 +107,16 @@ async fn resolve_with(
     }
 }
 
+/// Whether a playlist counts as the local network's own: both the saved URL
+/// and the one it was served from after redirects are local, so a local
+/// address that redirects to a public playlist gains no local entries.
+fn served_from_local_network(saved: &Url, served: &Url) -> bool {
+    is_local_host(saved) && is_local_host(served)
+}
+
 /// The first entry that is a public stream locator, names no further
 /// playlist, and stays off the local network unless the playlist did not.
-fn first_playable_entry(playlist_url: &Url, entries: &[String]) -> Option<Url> {
-    let playlist_is_local = is_local_host(playlist_url);
+fn first_playable_entry(playlist_is_local: bool, entries: &[String]) -> Option<Url> {
     entries.iter().find_map(|entry| {
         let url = validated_public_stream_url(entry).ok()?;
         if names_nested_playlist(url.path()) {
@@ -429,7 +436,7 @@ mod tests {
 
     #[test]
     fn public_playlists_cannot_point_at_the_local_network() {
-        let public = url("https://radio.example/listen.pls");
+        let public = false;
         let entries = |values: &[&str]| values.iter().map(|v| (*v).to_string()).collect::<Vec<_>>();
         for local in [
             "http://127.0.0.1:8000/live",
@@ -447,24 +454,44 @@ mod tests {
             "http://[::ffff:192.168.0.1]/live",
         ] {
             assert_eq!(
-                first_playable_entry(&public, &entries(&[local])),
+                first_playable_entry(public, &entries(&[local])),
                 None,
                 "{local}"
             );
         }
         assert_eq!(
             first_playable_entry(
-                &public,
+                public,
                 &entries(&["http://192.168.1.1/live", "http://203.0.113.9:8000/live"])
             ),
             Some(url("http://203.0.113.9:8000/live"))
         );
         // A playlist served from the local network may name a local stream.
-        let local = url("http://192.168.1.10/listen.pls");
+        let local = served_from_local_network(
+            &url("http://192.168.1.10/listen.pls"),
+            &url("http://192.168.1.10/listen.pls"),
+        );
         assert_eq!(
-            first_playable_entry(&local, &entries(&["http://192.168.1.10:8000/live"])),
+            first_playable_entry(local, &entries(&["http://192.168.1.10:8000/live"])),
             Some(url("http://192.168.1.10:8000/live"))
         );
+        // A redirect either way between the local network and the internet
+        // makes the playlist public.
+        for (saved, served) in [
+            (
+                "http://192.168.1.10/listen.pls",
+                "https://radio.example/listen.pls",
+            ),
+            (
+                "https://radio.example/listen.pls",
+                "http://192.168.1.10/listen.pls",
+            ),
+        ] {
+            assert!(
+                !served_from_local_network(&url(saved), &url(served)),
+                "{saved} -> {served}"
+            );
+        }
         assert!(!is_local_host(&url("http://100.128.0.1/")));
         assert!(!is_local_host(&url("http://[2001:db8::1]/")));
         assert!(!is_local_host(&url("http://radio.example.com/")));
