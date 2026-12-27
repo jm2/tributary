@@ -4030,6 +4030,8 @@ mod tests {
                 crate::ui::narrow::widget_tests::choosing_a_source_closes_the_sidebar_and_names_the_window();
                 crate::ui::narrow::widget_tests::the_narrowest_browser_shows_one_pane_named_by_its_filter();
                 crate::ui::narrow::widget_tests::a_narrow_window_shows_two_line_rows();
+                crate::ui::narrow::widget_tests::saved_dividers_come_back_and_narrow_windows_keep_the_wide_ones();
+                crate::ui::narrow::widget_tests::a_window_that_opens_narrow_keeps_the_saved_dividers();
                 crate::ui::preferences::widget_tests::preference_toggles_leave_the_radio_layout_alone();
                 crate::ui::preferences::widget_tests::library_folders_are_listed_like_the_downloads_row();
                 crate::ui::preferences::widget_tests::browser_views_rows_drive_the_saved_settings();

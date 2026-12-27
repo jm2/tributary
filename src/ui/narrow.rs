@@ -55,8 +55,6 @@ type TrackMenuSlot = Rc<RefCell<Option<ContextMenuPopupFn>>>;
 pub struct NarrowLayout {
     root: FittedBin,
     track_menu: TrackMenuSlot,
-    /// For the widget tests, which set the level without resizing a window.
-    #[cfg(all(test, not(target_os = "macos")))]
     reflow: Rc<Reflow>,
 }
 
@@ -95,13 +93,45 @@ struct Reflow {
     wide_browser_expand: Expand,
 }
 
-/// Where a divider was, and the length its pane divided.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Divider {
-    position: i32,
+/// Where a divider was, and the length its pane divided. `window.json`
+/// keeps the full layout's two, so a pane of another size gets the same
+/// share of it (see [`wide_position`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Divider {
+    pub position: i32,
     /// See [`divided_length`]; 0 if the pane hasn't been laid out in the
     /// full layout.
-    extent: i32,
+    pub extent: i32,
+}
+
+/// The full layout's dividers, as saved in `window.json`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PaneDividers {
+    /// Between the sidebar and the browser and track list.
+    pub sidebar: Option<Divider>,
+    /// Between the browser and the track list.
+    pub browser: Option<Divider>,
+}
+
+/// Reads the full layout's dividers at any width, for saving.
+#[derive(Clone)]
+pub struct WideDividers(Rc<Reflow>);
+
+impl WideDividers {
+    /// The dividers as they are in the full layout, or as they last were
+    /// there if the window is narrower now. A divider that has never been
+    /// laid out in the full layout is `None`.
+    pub fn get(&self) -> PaneDividers {
+        let reflow = &self.0;
+        if reflow.level.get() == 0 && reflow.pending.get().is_none() {
+            reflow.remember_dividers();
+        }
+        let laid_out = |divider: Divider| (divider.extent > 0).then_some(divider);
+        PaneDividers {
+            sidebar: laid_out(reflow.wide_sidebar.get()),
+            browser: laid_out(reflow.wide_browser.get()),
+        }
+    }
 }
 
 /// Dividers waiting to be put back after a change of level.
@@ -311,9 +341,40 @@ impl NarrowLayout {
         Self {
             root,
             track_menu,
-            #[cfg(all(test, not(target_os = "macos")))]
             reflow: this,
         }
+    }
+
+    /// Put back the dividers saved from an earlier session: at once, then
+    /// scaled to the panes' size once they are laid out, as after a change
+    /// of level. A divider whose pane isn't in a `GtkPaned` now goes back
+    /// when the window is wide enough for it.
+    pub fn restore_dividers(&self, saved: PaneDividers) {
+        let reflow = &self.reflow;
+        let restore = |divider: Option<Divider>, paned: &gtk::Paned, wide: &Cell<Divider>| {
+            let Some(divider) = divider else {
+                return false;
+            };
+            paned.set_position(divider.position);
+            wide.set(divider);
+            true
+        };
+        let sidebar = restore(saved.sidebar, &reflow.main_paned, &reflow.wide_sidebar);
+        let browser = restore(saved.browser, &reflow.right_paned, &reflow.wide_browser);
+        if !sidebar && !browser {
+            return;
+        }
+        let pending = reflow.pending.get();
+        reflow.pending.set(Some(Pending {
+            sidebar: sidebar || pending.is_some_and(|pending| pending.sidebar),
+            browser: browser || pending.is_some_and(|pending| pending.browser),
+            painted: false,
+        }));
+    }
+
+    /// The full layout's dividers, for saving when the window closes.
+    pub fn wide_dividers(&self) -> WideDividers {
+        WideDividers(Rc::clone(&self.reflow))
     }
 
     /// The window's content.
@@ -695,7 +756,7 @@ pub mod widget_tests {
 
     use adw::prelude::*;
 
-    use super::{NarrowLayout, Parts};
+    use super::{divided_length, wide_position, Divider, NarrowLayout, PaneDividers, Parts};
     use crate::ui::browser::{build_browser, BrowserState};
     use crate::ui::header_bar::{build_header_bar, HeaderBarWidgets};
     use crate::ui::library_commands::LibraryCommandAdmission;
@@ -1045,6 +1106,172 @@ pub mod widget_tests {
         assert_eq!(reflow.wide_sidebar.get().position, sidebar.position);
         narrow.destroy();
         wide.destroy();
+    }
+
+    /// Saved dividers come back with the same share of their pane, never
+    /// squeezing a pane below its minimum, and a narrow window saves the
+    /// full layout's dividers rather than its own.
+    pub fn saved_dividers_come_back_and_narrow_windows_keep_the_wide_ones() {
+        let parts = fixture(&[track(1, "Ada", "First", "Jazz")]);
+        // As `window.rs` builds them.
+        for paned in [&parts.main_paned, &parts.right_paned] {
+            paned.set_wide_handle(true);
+            paned.set_shrink_start_child(false);
+            paned.set_shrink_end_child(false);
+        }
+        let reflow = &parts.layout.reflow;
+        let saved_browser = Divider {
+            position: 280,
+            extent: 900,
+        };
+        // A sidebar saved so wide that the rest wouldn't fit.
+        parts.layout.restore_dividers(PaneDividers {
+            sidebar: Some(Divider {
+                position: 1180,
+                extent: 1200,
+            }),
+            browser: Some(saved_browser),
+        });
+        let root = parts.layout.root();
+        let wide = gtk::Window::builder()
+            .default_width(1000)
+            .default_height(700)
+            .child(root)
+            .build();
+        wide.present();
+        let right_minimum = || {
+            parts
+                .main_paned
+                .end_child()
+                .expect("the content is beside the sidebar")
+                .measure(gtk::Orientation::Horizontal, -1)
+                .0
+        };
+        settle(
+            || reflow.pending.get().is_none() && parts.main_paned.width() > 0,
+            "the saved dividers are put back",
+        );
+        // `GtkPaned` keeps them within its children's minimum sizes when it
+        // next lays them out.
+        next_frame(root);
+        next_frame(root);
+        assert_eq!(reflow.level.get(), 0);
+        assert!(parts
+            .main_paned
+            .end_child()
+            .is_some_and(|content| content.width() >= right_minimum()));
+        assert_eq!(
+            parts.main_paned.position(),
+            parts.main_paned.max_position(),
+            "the sidebar stops where the rest still fits"
+        );
+        assert!(parts.main_paned.position() < 1180 * divided_length(&parts.main_paned) / 1200);
+        assert_eq!(
+            parts.right_paned.position(),
+            wide_position(saved_browser, divided_length(&parts.right_paned)),
+            "the browser keeps its share of a pane of another height"
+        );
+
+        // A divider dragged in the full layout is saved at once.
+        parts.main_paned.set_position(333);
+        let sidebar = parts.layout.wide_dividers().get().sidebar;
+        assert_eq!(
+            sidebar,
+            Some(Divider {
+                position: 333,
+                extent: divided_length(&parts.main_paned),
+            })
+        );
+        let browser = parts.layout.wide_dividers().get().browser;
+        settle(
+            || reflow.wide_sidebar.get().position == 333,
+            "the dragged divider is remembered",
+        );
+
+        // In a narrow window the full layout's dividers are the ones saved.
+        let narrow = gtk::Window::builder()
+            .default_width(400)
+            .default_height(700)
+            .build();
+        wide.set_child(gtk::Widget::NONE);
+        narrow.set_child(Some(root));
+        narrow.present();
+        settle(|| reflow.level.get() == 3, "the narrowest layout applies");
+        parts.main_paned.set_position(50);
+        for _ in 0..3 {
+            next_frame(root);
+        }
+        let saved = parts.layout.wide_dividers().get();
+        assert_eq!(saved.sidebar, sidebar);
+        assert_eq!(saved.browser, browser);
+        narrow.destroy();
+        wide.destroy();
+    }
+
+    /// A window that opens narrow keeps the saved dividers for the full
+    /// layout, and puts them back once it's wide enough.
+    pub fn a_window_that_opens_narrow_keeps_the_saved_dividers() {
+        let parts = fixture(&[]);
+        let reflow = &parts.layout.reflow;
+        let saved = PaneDividers {
+            sidebar: Some(Divider {
+                position: 300,
+                extent: 1200,
+            }),
+            browser: Some(Divider {
+                position: 240,
+                extent: 760,
+            }),
+        };
+        parts.layout.restore_dividers(saved);
+        let root = parts.layout.root();
+        let window = gtk::Window::builder()
+            .default_width(400)
+            .default_height(700)
+            .child(root)
+            .build();
+        window.present();
+        settle(
+            || reflow.level.get() == 3 && reflow.pending.get().is_none(),
+            "the narrowest layout applies",
+        );
+        assert_eq!(parts.layout.wide_dividers().get(), saved);
+        assert_eq!(
+            PaneDividers::default(),
+            fixture(&[]).layout.wide_dividers().get()
+        );
+
+        let wide = gtk::Window::builder()
+            .default_width(1000)
+            .default_height(700)
+            .build();
+        window.set_child(gtk::Widget::NONE);
+        wide.set_child(Some(root));
+        wide.present();
+        settle(
+            || reflow.level.get() == 0 && reflow.pending.get().is_none(),
+            "the full layout comes back",
+        );
+        next_frame(root);
+        assert_eq!(
+            parts.main_paned.position(),
+            wide_position(saved.sidebar.unwrap(), divided_length(&parts.main_paned)),
+            "the sidebar has the share it was saved with"
+        );
+        wide.destroy();
+        window.destroy();
+    }
+
+    /// Run the main loop until `widget` has drawn another frame.
+    fn next_frame(widget: &impl IsA<gtk::Widget>) {
+        let drawn = Rc::new(std::cell::Cell::new(false));
+        let done = drawn.clone();
+        widget.add_tick_callback(move |_, _| {
+            done.set(true);
+            gtk::glib::ControlFlow::Break
+        });
+        widget.queue_draw();
+        settle(|| drawn.get(), "a frame is drawn");
     }
 
     fn is_in(widget: &impl IsA<gtk::Widget>, parent: &impl IsA<gtk::Widget>) -> bool {

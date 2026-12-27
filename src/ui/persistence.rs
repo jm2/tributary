@@ -13,6 +13,7 @@ use adw::prelude::*;
 use tracing::warn;
 
 use crate::ui::header_bar::RepeatMode;
+use crate::ui::narrow::{Divider, PaneDividers};
 
 // ── Settings file helpers ───────────────────────────────────────────
 
@@ -285,21 +286,70 @@ const MAX_WINDOW_DIM: i32 = 20_000;
 const DEFAULT_WINDOW_WIDTH: i32 = 1400;
 const DEFAULT_WINDOW_HEIGHT: i32 = 850;
 
-/// Persisted window size + maximized state.
-#[derive(serde::Serialize, serde::Deserialize)]
+/// Persisted window size, maximized state, and the full layout's dividers.
+///
+/// The dividers were added later: a file without them loads with `None`,
+/// and earlier builds, which don't reject unknown fields, ignore them.
+#[derive(Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WindowGeometry {
     pub width: i32,
     pub height: i32,
     pub is_maximized: bool,
+    /// The divider between the sidebar and the rest of the window.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_divider"
+    )]
+    pub sidebar: Option<Divider>,
+    /// The divider between the browser and the track list.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_divider"
+    )]
+    pub browser: Option<Divider>,
 }
 
-/// Save window geometry to disk.
-pub fn save_window_geometry(window: &adw::ApplicationWindow) {
+impl WindowGeometry {
+    /// The saved dividers, to put back in the window.
+    pub const fn dividers(&self) -> PaneDividers {
+        PaneDividers {
+            sidebar: self.sidebar,
+            browser: self.browser,
+        }
+    }
+}
+
+/// Read a divider without letting a malformed one discard the window size:
+/// anything that isn't a divider reads as `None`, the default position.
+fn deserialize_divider<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Divider>, D::Error> {
+    use serde::Deserialize;
+
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value(value).ok())
+}
+
+/// A saved divider is used only if it lies within the length it divided,
+/// and that length within [`MAX_WINDOW_DIM`]; anything else, such as a
+/// hand-edited or corrupted value, falls back to the default position.
+fn valid_divider(divider: &Divider) -> bool {
+    (1..=MAX_WINDOW_DIM).contains(&divider.extent)
+        && (0..=divider.extent).contains(&divider.position)
+}
+
+/// Save window geometry to disk, with `dividers` as they are in the full
+/// layout.
+pub fn save_window_geometry(window: &adw::ApplicationWindow, dividers: PaneDividers) {
     let (width, height) = window.default_size();
     let geo = WindowGeometry {
         width,
         height,
         is_maximized: window.is_maximized(),
+        sidebar: dividers.sidebar,
+        browser: dividers.browser,
     };
     if let Ok(json) = serde_json::to_string(&geo) {
         write_setting("window.json", &json);
@@ -307,14 +357,20 @@ pub fn save_window_geometry(window: &adw::ApplicationWindow) {
 }
 
 /// Load persisted window geometry, if any.
-///
-/// Validates the deserialized dimensions: structurally-valid JSON with
-/// out-of-range numbers (0, negative, or enormous) is clamped to a default
-/// rather than applied verbatim.
 pub fn load_window_geometry() -> Option<WindowGeometry> {
-    let mut geo: WindowGeometry = settings_path("window.json")
+    settings_path("window.json")
         .and_then(|p| std::fs::read_to_string(p).ok())
-        .and_then(|s| serde_json::from_str(&s).ok())?;
+        .and_then(|s| parse_window_geometry(&s))
+}
+
+/// Parse `window.json`.
+///
+/// Validates the deserialized values: structurally-valid JSON with
+/// out-of-range dimensions (0, negative, or enormous) is clamped to a
+/// default rather than applied verbatim, and an out-of-range divider is
+/// dropped.
+fn parse_window_geometry(raw: &str) -> Option<WindowGeometry> {
+    let mut geo: WindowGeometry = serde_json::from_str(raw).ok()?;
 
     if !(MIN_WINDOW_DIM..=MAX_WINDOW_DIM).contains(&geo.width) {
         geo.width = DEFAULT_WINDOW_WIDTH;
@@ -322,6 +378,8 @@ pub fn load_window_geometry() -> Option<WindowGeometry> {
     if !(MIN_WINDOW_DIM..=MAX_WINDOW_DIM).contains(&geo.height) {
         geo.height = DEFAULT_WINDOW_HEIGHT;
     }
+    geo.sidebar = geo.sidebar.filter(valid_divider);
+    geo.browser = geo.browser.filter(valid_divider);
     Some(geo)
 }
 
@@ -438,6 +496,94 @@ mod tests {
             if locale != "en" {
                 assert_ne!(text, english, "{locale} fell back to English");
             }
+        }
+    }
+
+    #[test]
+    fn window_geometry_keeps_its_dividers_and_loads_without_them() {
+        let saved = WindowGeometry {
+            width: 1200,
+            height: 800,
+            is_maximized: true,
+            sidebar: Some(Divider {
+                position: 260,
+                extent: 1198,
+            }),
+            browser: Some(Divider {
+                position: 300,
+                extent: 700,
+            }),
+        };
+        let json = serde_json::to_string(&saved).expect("serialize");
+        assert_eq!(parse_window_geometry(&json), Some(saved));
+
+        // A file from before the dividers were saved.
+        let old = parse_window_geometry(r#"{"width":1200,"height":800,"is_maximized":false}"#)
+            .expect("an earlier file still loads");
+        assert_eq!(
+            (old.width, old.height, old.sidebar, old.browser),
+            (1200, 800, None, None)
+        );
+        // Nothing is written for a divider that was never laid out.
+        let json = serde_json::to_string(&old).expect("serialize");
+        assert_eq!(json, r#"{"width":1200,"height":800,"is_maximized":false}"#);
+    }
+
+    #[test]
+    fn earlier_builds_still_read_a_file_with_dividers() {
+        /// `WindowGeometry` as builds before the dividers declared it.
+        #[derive(serde::Deserialize)]
+        struct EarlierGeometry {
+            width: i32,
+            height: i32,
+            is_maximized: bool,
+        }
+        let json = r#"{"width":1200,"height":800,"is_maximized":true,
+            "sidebar":{"position":260,"extent":1198},"browser":{"position":300,"extent":700}}"#;
+        let earlier: EarlierGeometry =
+            serde_json::from_str(json).expect("unknown fields are ignored");
+        assert_eq!(
+            (earlier.width, earlier.height, earlier.is_maximized),
+            (1200, 800, true)
+        );
+    }
+
+    #[test]
+    fn out_of_range_or_malformed_dividers_fall_back_to_the_default() {
+        let parse = |sidebar: &str| {
+            parse_window_geometry(&format!(
+                r#"{{"width":1200,"height":800,"is_maximized":false,"sidebar":{sidebar},
+                    "browser":{{"position":300,"extent":700}}}}"#
+            ))
+            .expect("the size still loads")
+        };
+        for bad in [
+            r#"{"position":-5,"extent":1198}"#,
+            r#"{"position":1199,"extent":1198}"#,
+            r#"{"position":10,"extent":0}"#,
+            r#"{"position":10,"extent":-1198}"#,
+            r#"{"position":10,"extent":2000000}"#,
+            r#"{"position":10}"#,
+            r#""wide""#,
+            r#"{"position":1e9,"extent":1198}"#,
+            "null",
+        ] {
+            let geo = parse(bad);
+            assert_eq!(geo.sidebar, None, "{bad} is dropped");
+            assert_eq!((geo.width, geo.height), (1200, 800), "{bad} keeps the size");
+            assert_eq!(
+                geo.browser,
+                Some(Divider {
+                    position: 300,
+                    extent: 700
+                }),
+                "{bad} keeps the other divider"
+            );
+        }
+        // The ends of the range are kept.
+        for edge in [0, 1198] {
+            let geo = parse(&format!(r#"{{"position":{edge},"extent":1198}}"#));
+            assert_eq!(geo.sidebar.map(|divider| divider.position), Some(edge));
         }
     }
 }

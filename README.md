@@ -635,6 +635,8 @@ panes** above the tracklist to filter by Genre → Artist → Album, or browse t
 In the folder pane, double-click a root or directory to descend (Enter works on the focused row
 too), and use the `…` row to go back up one level.
 Click any column header to sort; click again to reverse; click a third time to clear the sort.
+Drag the dividers beside the sidebar and below the browser to resize them; Tributary remembers
+where they are.
 
 Drag selected tracks into a file manager window to copy their files there. Only tracks from your
 local library offer files: if the selection includes a server, radio, or removable-media track,

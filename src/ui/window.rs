@@ -57,11 +57,13 @@ use super::window_state::WindowState;
 const DEFAULT_WIDTH: i32 = 1400;
 const DEFAULT_HEIGHT: i32 = 850;
 
-/// Sidebar paned default position (px from left).
-const SIDEBAR_POS: i32 = 200;
+/// Sidebar paned default position (px from left): room for a playlist name
+/// of about 25 characters. `window.json` keeps the user's own.
+const SIDEBAR_POS: i32 = 240;
 
-/// Browser paned default position (px from top of right content area).
-const BROWSER_POS: i32 = 220;
+/// Browser paned default position (px from top of right content area):
+/// about six rows in each pane. `window.json` keeps the user's own.
+const BROWSER_POS: i32 = 260;
 
 type SharedAudioOutput = Rc<RefCell<Box<dyn AudioOutput>>>;
 type PlaybackUiReset = Rc<dyn Fn()>;
@@ -2016,8 +2018,11 @@ pub(crate) fn build_window(
         );
     }
 
-    // Restore persisted window geometry (size + maximized state).
+    // Restore persisted window geometry (size, maximized state, dividers).
     let saved_geo = load_window_geometry();
+    if let Some(geo) = &saved_geo {
+        narrow_layout.restore_dividers(geo.dividers());
+    }
     let win_width = saved_geo.as_ref().map(|g| g.width).unwrap_or(DEFAULT_WIDTH);
     let win_height = saved_geo
         .as_ref()
@@ -2070,8 +2075,9 @@ pub(crate) fn build_window(
     let shutdown_started_for_close = shutdown_started.clone();
     let shutdown_complete = Rc::new(Cell::new(false));
     let shutdown_config_saves = config_saves.clone();
+    let shutdown_dividers = narrow_layout.wide_dividers();
     window.connect_close_request(move |w| {
-        save_window_geometry(w);
+        save_window_geometry(w, shutdown_dividers.get());
         shutdown_config_saves.flush();
         if shutdown_complete.get() {
             return glib::Propagation::Proceed;

@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Sidebar and browser sizes** — Tributary now remembers where you drag the dividers beside the
+  sidebar and below the browser, and puts them back the next time it starts. In a window of
+  another size they keep the same share of it. The sidebar and the browser also start a little
+  larger, so longer playlist names and more browser rows fit. (#522)
+
 ## [0.8.0] — 2026-12-24
 
 ### Added
