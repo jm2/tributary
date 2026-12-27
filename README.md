@@ -674,9 +674,16 @@ entries when Tributary sees the rename while it is running on Linux or Windows. 
 changes made while Tributary is closed, a renamed file is treated as a new track.
 
 On Linux and other Unix systems a file name can contain bytes that aren't valid UTF-8, such as
-Latin-1 names copied from an older system. Tributary can't store those names exactly, so it skips
-those audio files and shows how many it skipped; rename them to UTF-8 names to add them. XSPF
-imports skip, and count, entries that point at such names.
+Latin-1 names copied from an older system. Tributary stores every name exactly as it is on disk,
+so these files are indexed, played, renamed and tag-edited like any other, and XSPF playlists
+export and import them losslessly. The track list shows the invalid bytes as `�`, so two such
+names can look the same there while staying separate tracks.
+
+Earlier versions stored these names only approximately. When you upgrade, a track stored that way
+is kept with its rating, play count, history and playlist entries, but it can't be played and
+leaves the library list, because Tributary can't tell which file it meant; its playlist entries
+show as unavailable. The file itself is indexed again as a new track. After its first scan each
+time it starts, Tributary says how many such tracks it keeps.
 
 ### Browsing Removable Media
 
