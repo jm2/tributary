@@ -36,7 +36,7 @@ pub enum PlaylistRowUnavailableReason {
 /// that shows the queue's current item, and the cells showing that row follow
 /// it through the `now-playing` property.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, glib::Enum)]
-#[enum_type(name = "TributaryNowPlaying")]
+#[enum_type(name = "TributaryNowPlayingState")]
 pub enum NowPlaying {
     /// Not the playing row, or playback is stopped.
     #[default]
