@@ -220,7 +220,7 @@ impl PublicHttpEndpoint {
         Ok(Self { endpoint })
     }
 
-    fn cloned_url(&self) -> Url {
+    pub(crate) fn cloned_url(&self) -> Url {
         self.endpoint.clone()
     }
 }

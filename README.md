@@ -38,7 +38,7 @@ Tributary provides a unified interface for managing and streaming music from mul
 | Password-only auth dialog (DAAP) | ✅ |
 | Regular discovery refresh (add/remove servers dynamically) | ✅ |
 | Manual server addition/deletion with `servers.json` persistence | ✅ |
-| Internet Radio (Top Clicked, Top Voted, Stations Near Me) | ✅ |
+| Internet Radio (Top Clicked, Top Voted, Stations Near Me, My Stations) | ✅ |
 | Tiered geo-location (geo-distance → state → country) | ✅ |
 | Column drag-and-drop reordering and resizing with persistence | ✅ |
 | Regular & smart playlists (iTunes-style rules) | ✅ Regular playlists may include remote tracks |
@@ -567,7 +567,7 @@ src/
 ├── daap/                   # DAAP client, DMAP binary parser, and MediaBackend impl
 ├── lastfm/                 # Last.fm client, credential vault, scrobble queue, and runtime
 ├── device/                 # Mounted removable-device discovery through GIO
-├── radio/                  # Radio-Browser client, geolocation, and source adapter
+├── radio/                  # Radio-Browser client, geolocation, source adapter, saved stations, station-playlist parser
 └── ui/
     ├── window.rs           # Main window orchestration (GTK lifecycle + event wiring)
     ├── window_state.rs     # Shared WindowState struct
@@ -602,6 +602,7 @@ src/
     ├── album_art.rs        # Album art extraction (embedded tags + remote fetch)
     ├── persistence.rs      # Settings persistence (sort, shuffle, repeat, CSS)
     ├── radio.rs            # Radio-specific UI helpers
+    ├── radio_stations.rs   # My Stations dialogs, actions + radio_stations.json persistence
     ├── win32_snap.rs       # Windows 11 Snap Layout support
     ├── style.css           # Custom CSS overrides
     └── objects/            # GObject wrappers for tracks, sources, and browser items
@@ -747,6 +748,17 @@ answer; every service it contacts receives your public IP address. The approxima
 country, and region that come back are sent to Radio-Browser to find nearby stations. Choosing
 **No Thanks** is remembered, while closing the prompt asks again next time. You can turn the
 location lookup on or off at any time under **Privacy** in Preferences.
+
+**My Stations** keeps stations you add yourself. Click **+** beside it, or right-click it and
+choose **Add Station…**, then enter a name and the station's address. The address can be the
+stream itself or a station playlist ending in `.pls`, `.m3u`, `.m3u8`, `.xspf` or `.asx`; it
+must start with `http://` or `https://` and can't contain a user name or password. Right-click
+a saved station to edit it or remove it; removing a station that is playing or queued stops
+playback. Tributary contacts the address only when you play the station. It reads a playlist
+file (up to 64 KiB) to find the stream, plays the first entry that is a web address, and doesn't
+follow a playlist that names another playlist. A playlist from the internet can't send playback
+to an address on your own network. Stations are saved in `radio_stations.json` in Tributary's data
+folder. The [design note](docs/custom-radio-stations.md) has the details.
 
 ### Searching Your Library
 

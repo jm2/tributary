@@ -833,7 +833,7 @@ fn clear_remote_projection(
     display_local_fallback(context, &source_key);
 }
 
-/// Revoke every Radio-Browser projection together because all three lanes
+/// Revoke every built-in radio projection together because all lanes
 /// share one source epoch and one playback authority.
 fn clear_radio_projections(context: &SourceReducerContext) {
     let source_id = crate::architecture::SourceId::radio_browser();
@@ -843,11 +843,7 @@ fn clear_radio_projections(context: &SourceReducerContext) {
         let active = context.active_source_key.borrow();
         super::radio::is_radio_backend(&active).then(|| active.clone())
     };
-    for key in [
-        super::radio::TOP_CLICK_SOURCE_KEY,
-        super::radio::TOP_VOTE_SOURCE_KEY,
-        super::radio::NEARME_SOURCE_KEY,
-    ] {
+    for key in super::radio::RADIO_SOURCE_KEYS {
         context.source_navigation.borrow_mut().invalidate_key(key);
         context.source_tracks.borrow_mut().remove(key);
     }
@@ -1116,6 +1112,11 @@ fn publish_radio_view(
             &context.status_label,
             &context.column_view,
         );
+        if objects.is_empty() && source_key == super::radio::MY_STATIONS_SOURCE_KEY {
+            context
+                .status_label
+                .set_text(&rust_i18n::t!("radio_stations.empty"));
+        }
     }
 }
 
@@ -1742,6 +1743,14 @@ pub(crate) fn build_window(
         .build();
     hb.header.pack_end(&scan_spinner);
 
+    // ── Load saved radio stations ("My Stations") ───────────────────
+    // The registry publishes them when the My Stations view is opened.
+    {
+        let (stations, stations_set_aside) = super::radio_stations::load_saved_stations();
+        set_aside_settings.extend(stations_set_aside);
+        source_registry.set_custom_stations(stations);
+    }
+
     // ── Load saved outputs into the output selector popover ──────────
     {
         let (saved_outputs, outputs_set_aside) = load_saved_outputs_reporting();
@@ -1903,6 +1912,41 @@ pub(crate) fn build_window(
                 },
             ) {
                 info!(%source_id, "Stopped playlist playback after catalogue authority changed");
+            }
+        })
+    };
+    // Removing a saved radio station retires its identity like a server
+    // removal retires a source: a queue that names it is stopped and cleared.
+    let invalidate_station_playback: super::radio_stations::StationPlaybackInvalidator = {
+        let playback_session = playback_session.clone();
+        let active_output_slot = active_output_slot.clone();
+        let playback_ui_reset_slot = playback_ui_reset_slot.clone();
+        let lastfm_playback = lastfm_playback.clone();
+        Rc::new(move |media_keys| {
+            if invalidate_owned_playback_after_registry_change(
+                || {
+                    let _ = lastfm_playback.revalidate_active_authority();
+                },
+                || playback_session.borrow_mut().clear_if_media(media_keys),
+                || {
+                    let _ = lastfm_playback.retire(
+                        crate::lastfm::playback_coordinator::LastFmPlaybackRetirement::SourceRetirement,
+                    );
+                },
+                || {
+                    let active_output = active_output_slot.borrow().as_ref().cloned();
+                    if let Some(active_output) = active_output {
+                        active_output.borrow().stop();
+                    }
+                },
+                || {
+                    let clear_ui = playback_ui_reset_slot.borrow().as_ref().cloned();
+                    if let Some(clear_ui) = clear_ui {
+                        clear_ui();
+                    }
+                },
+            ) {
+                info!("Stopped playback of a removed radio station");
             }
         })
     };
@@ -2621,6 +2665,15 @@ pub(crate) fn build_window(
         });
         window.add_action(&migrate_action);
     }
+
+    // Saved radio stations are library management too: Add, Edit, and
+    // Remove work whether or not audio output construction succeeds.
+    super::radio_stations::install_station_actions(super::radio_stations::StationActionContext {
+        window: window.clone(),
+        registry: source_registry.clone(),
+        toasts: toast_overlay.clone(),
+        stop_playback: invalidate_station_playback,
+    });
 
     // ═══════════════════════════════════════════════════════════════════
     // Phase 4: Audio Player + Desktop Integration

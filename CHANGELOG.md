@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a pause icon while paused, and shows its text in bold in the accent colour. The mark follows the
   song through sorting, searching and track changes, appears in narrow windows and for radio
   stations, and screen readers announce the row as playing or paused. (#434)
+- **My Stations** — You can now save your own internet radio stations under Internet Radio in the
+  sidebar. Click + beside My Stations and enter a name and an address. The address can be the
+  stream or a station playlist (`.pls`, `.m3u`, `.m3u8`, `.xspf` or `.asx`), which Tributary reads
+  when you play the station to find the stream. Right-click a station to edit or remove it. (#435)
 
 ### Fixed
 

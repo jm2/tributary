@@ -41,6 +41,7 @@ sidebar:
   top_clicked: "最热门"
   top_voted: "最高评分"
   stations_near_me: "附近电台"
+  my_stations: "我的电台"
   playlists: "播放列表"
   devices: "设备"
   usb_device: "USB 设备"
@@ -52,6 +53,26 @@ sidebar:
   rename: "重命名"
   delete: "删除"
   edit_smart_playlist: "编辑智能播放列表…"
+
+# ── My Stations (saved internet radio) ────────────────────────────
+radio_stations:
+  add_menu: "添加电台…"
+  add_heading: "添加电台"
+  edit_heading: "编辑电台"
+  edit_menu: "编辑电台…"
+  remove_menu: "从我的电台中移除"
+  dialog_body: "输入流地址，或电台播放列表（.pls、.m3u、.m3u8、.xspf 或 .asx）的地址。"
+  name_placeholder: "电台名称"
+  url_placeholder: "流或播放列表地址"
+  name_invalid: "请输入不超过 %{count} 个字符的名称。"
+  url_invalid: "请输入不含用户名、密码或 #片段的 http:// 或 https:// 地址。"
+  remove_heading: "移除电台？"
+  remove_body: "“%{name}”将从我的电台中移除。您可以稍后重新添加。"
+  remove_many_heading: "移除所选电台？"
+  remove_many_body: "所选电台将从我的电台中移除。您可以稍后重新添加。"
+  empty: "尚未保存任何电台。使用“我的电台”旁的 + 按钮添加。"
+  save_failed: "无法保存您的电台。关闭 Tributary 后更改将丢失。"
+  limit_reached: "我的电台已满。请移除一个电台后再添加。"
 
 # ── Browser ────────────────────────────────────────────────────────
 browser:

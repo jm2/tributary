@@ -1164,6 +1164,23 @@ impl PlaybackSession {
         true
     }
 
+    /// Clear playback only when the queue holds one of `media_keys`.
+    ///
+    /// Removing a saved radio station retires its identity the way removing
+    /// a server retires its source: a queue that still names it would play a
+    /// station the user deleted, so the whole queue is cleared.
+    pub(crate) fn clear_if_media(&mut self, media_keys: &[MediaKey]) -> bool {
+        if self
+            .queue
+            .iter()
+            .all(|item| !media_keys.contains(&item.identity.media_key))
+        {
+            return false;
+        }
+        self.clear();
+        true
+    }
+
     /// Clear a mixed regular-playlist queue only when it retained a guard
     /// minted by the replaced catalogue. Ordinary source queues intentionally
     /// keep their epoch-based behavior across same-session refreshes.
@@ -5649,6 +5666,33 @@ mod tests {
         assert!(!session.clear_if_source("radio-topvote"));
         assert!(session.clear_if_source(&SourceId::radio_browser().to_string()));
         assert!(queue_view("radio-attacker-defined").is_none());
+    }
+
+    #[test]
+    fn removing_a_saved_station_clears_only_a_queue_that_names_it() {
+        let mut session = PlaybackSession::default();
+        assert!(session.replace_queue(
+            vec![
+                item("radio-mystations", "custom-station:one"),
+                item("radio-mystations", "custom-station:two"),
+            ],
+            0
+        ));
+        assert_eq!(
+            session.current_identity().expect("identity").view_origin,
+            Some(ViewOrigin::Radio("my-stations".to_string()))
+        );
+        let key = |track: &str| {
+            MediaKey::new(
+                SourceId::radio_browser(),
+                TrackId::remote(track).expect("track ID"),
+            )
+        };
+        assert!(!session.clear_if_media(&[key("custom-station:other")]));
+        assert!(!session.clear_if_media(&[]));
+        assert!(session.current().is_some());
+        assert!(session.clear_if_media(&[key("custom-station:other"), key("custom-station:two")]));
+        assert!(session.current().is_none());
     }
 
     #[test]

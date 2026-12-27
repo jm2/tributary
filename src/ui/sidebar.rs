@@ -4,7 +4,8 @@
 //! mutated at runtime (e.g., to add mDNS-discovered servers).
 //!
 //! DAAP sources get a monochrome eject button for disconnecting.
-//! Manually-added servers get a trash button for removal.
+//! Manually-added servers get a trash button for removal. The My Stations
+//! row gets a `+` button for adding a saved radio station.
 
 use gtk::glib::variant::{FromVariant, ToVariant};
 use gtk::prelude::*;
@@ -79,9 +80,13 @@ fn playlist_ids_in_store_order(store: &gtk::gio::ListStore) -> Vec<String> {
 #[derive(Debug, PartialEq, Eq)]
 enum SidebarButtonAction {
     OpenPlaylistMenu,
+    AddStation,
     Disconnect(String),
     Delete(String),
 }
+
+/// The window action that opens the Add Station dialog.
+const ADD_STATION_ACTION: &str = "win.radio-add-station";
 
 /// Resolve the trailing-button action from the source bound right now.
 ///
@@ -97,6 +102,10 @@ fn sidebar_button_action(source: &SourceObject) -> Option<SidebarButtonAction> {
 
     if source.connecting() {
         return None;
+    }
+
+    if source.backend_type() == super::radio::MY_STATIONS_SOURCE_KEY {
+        return Some(SidebarButtonAction::AddStation);
     }
 
     if source.backend_type() == "daap" && source.connected() {
@@ -121,6 +130,11 @@ fn configure_action_button(button: &gtk::Button, action: Option<&SidebarButtonAc
             button.set_tooltip_text(Some(rust_i18n::t!("sidebar.new_playlist_menu").as_ref()));
             button.set_visible(true);
         }
+        Some(SidebarButtonAction::AddStation) => {
+            button.set_icon_name("list-add-symbolic");
+            button.set_tooltip_text(Some(rust_i18n::t!("radio_stations.add_menu").as_ref()));
+            button.set_visible(true);
+        }
         Some(SidebarButtonAction::Disconnect(_)) => {
             button.set_icon_name("media-eject-symbolic");
             button.set_tooltip_text(Some(rust_i18n::t!("sidebar.disconnect").as_ref()));
@@ -139,22 +153,23 @@ fn configure_action_button(button: &gtk::Button, action: Option<&SidebarButtonAc
     }
 }
 
-/// Emit a non-menu row action. Returns `true` when the playlist menu should
-/// be opened instead.
+/// Emit one row action: server actions go to their channels, while the
+/// playlist menu and the Add Station dialog open through the row's widgets.
 fn emit_sidebar_button_action(
     action: SidebarButtonAction,
     disconnect_tx: &async_channel::Sender<String>,
     delete_tx: &async_channel::Sender<String>,
-) -> bool {
+    open_playlist_menu: &dyn Fn(),
+    add_station: &dyn Fn(),
+) {
     match action {
-        SidebarButtonAction::OpenPlaylistMenu => true,
+        SidebarButtonAction::OpenPlaylistMenu => open_playlist_menu(),
+        SidebarButtonAction::AddStation => add_station(),
         SidebarButtonAction::Disconnect(source_key) => {
             let _ = disconnect_tx.try_send(source_key);
-            false
         }
         SidebarButtonAction::Delete(source_key) => {
             let _ = delete_tx.try_send(source_key);
-            false
         }
     }
 }
@@ -169,6 +184,7 @@ fn emit_sidebar_button_action(
 fn sidebar_button_action_target(action: Option<&SidebarButtonAction>) -> glib::Variant {
     match action {
         Some(SidebarButtonAction::OpenPlaylistMenu) => ("open", "").to_variant(),
+        Some(SidebarButtonAction::AddStation) => ("add-station", "").to_variant(),
         Some(SidebarButtonAction::Disconnect(source_key)) => {
             ("disconnect", source_key.as_str()).to_variant()
         }
@@ -183,6 +199,7 @@ fn sidebar_button_action_from_target(target: &glib::Variant) -> Option<SidebarBu
     let (kind, source_key) = <(String, String)>::from_variant(target)?;
     match kind.as_str() {
         "open" if source_key.is_empty() => Some(SidebarButtonAction::OpenPlaylistMenu),
+        "add-station" if source_key.is_empty() => Some(SidebarButtonAction::AddStation),
         "disconnect" if !source_key.is_empty() => Some(SidebarButtonAction::Disconnect(source_key)),
         "delete" if !source_key.is_empty() => Some(SidebarButtonAction::Delete(source_key)),
         "none" if source_key.is_empty() => None,
@@ -196,6 +213,7 @@ fn sidebar_row_action(
     disconnect_tx: &async_channel::Sender<String>,
     delete_tx: &async_channel::Sender<String>,
     open_playlist_menu: impl Fn() + 'static,
+    add_station: impl Fn() + 'static,
 ) -> gio::SimpleAction {
     let parameter_type = glib::VariantTy::new("(ss)").expect("valid sidebar action type");
     let action = gio::SimpleAction::new("invoke", Some(parameter_type));
@@ -205,11 +223,22 @@ fn sidebar_row_action(
         let Some(action) = target.and_then(sidebar_button_action_from_target) else {
             return;
         };
-        if emit_sidebar_button_action(action, &disconnect_tx, &delete_tx) {
-            open_playlist_menu();
-        }
+        emit_sidebar_button_action(
+            action,
+            &disconnect_tx,
+            &delete_tx,
+            &open_playlist_menu,
+            &add_station,
+        );
     });
     action
+}
+
+/// Open the Add Station dialog through the window that hosts `widget`.
+fn activate_add_station(widget: &impl IsA<gtk::Widget>) {
+    if widget.activate_action(ADD_STATION_ACTION, None).is_err() {
+        debug!("Sidebar: the Add Station action is not installed");
+    }
 }
 
 fn playlist_creation_menu() -> gio::Menu {
@@ -302,6 +331,11 @@ pub fn build_sources() -> Vec<SourceObject> {
             rust_i18n::t!("sidebar.stations_near_me").as_ref(),
             "radio-nearme",
             "network-wireless-symbolic",
+        ),
+        SourceObject::source(
+            rust_i18n::t!("sidebar.my_stations").as_ref(),
+            super::radio::MY_STATIONS_SOURCE_KEY,
+            "starred-symbolic",
         ),
         // Playlists section (entries populated dynamically after DB load).
         SourceObject::header(
@@ -414,20 +448,30 @@ pub fn build_sidebar(
 
             let tx_for_menu = tx_for_setup.clone();
             let button_for_menu = action_btn.downgrade();
-            let row_action = sidebar_row_action(&disconnect_tx_for_setup, &delete_tx_for_setup, {
-                let tx_source = tx_for_menu.clone();
+            let button_for_station = action_btn.downgrade();
+            let row_action = sidebar_row_action(
+                &disconnect_tx_for_setup,
+                &delete_tx_for_setup,
+                {
+                    let tx_source = tx_for_menu.clone();
+                    move || {
+                        let Some(button) = button_for_menu.upgrade() else {
+                            return;
+                        };
+                        let popover = context_menu::popover_from_menu_model(
+                            &button,
+                            &playlist_creation_menu(),
+                            &playlist_creation_action_group(&tx_source),
+                        );
+                        popover.popup();
+                    }
+                },
                 move || {
-                    let Some(button) = button_for_menu.upgrade() else {
-                        return;
-                    };
-                    let popover = context_menu::popover_from_menu_model(
-                        &button,
-                        &playlist_creation_menu(),
-                        &playlist_creation_action_group(&tx_source),
-                    );
-                    popover.popup();
-                }
-            });
+                    if let Some(button) = button_for_station.upgrade() {
+                        activate_add_station(&button);
+                    }
+                },
+            );
             let row_actions = gio::SimpleActionGroup::new();
             row_actions.add_action(&row_action);
             row_box.insert_action_group("sidebar-row", Some(&row_actions));
@@ -458,7 +502,8 @@ pub fn build_sidebar(
                 let playlist_kind = src.playlist_kind();
                 let is_playlist = src.is_playlist();
                 let is_playlist_header = src.is_playlist_header();
-                if !is_playlist && !is_playlist_header {
+                let is_my_stations = src.backend_type() == super::radio::MY_STATIONS_SOURCE_KEY;
+                if !is_playlist && !is_playlist_header && !is_my_stations {
                     return false;
                 }
 
@@ -467,7 +512,20 @@ pub fn build_sidebar(
                 let menu = gio::Menu::new();
                 let action_group = gio::SimpleActionGroup::new();
 
-                if is_playlist_header {
+                if is_my_stations {
+                    let a = gio::SimpleAction::new("add-station", None);
+                    let row = row_box_for_gesture.downgrade();
+                    a.connect_activate(move |_, _| {
+                        if let Some(row) = row.upgrade() {
+                            activate_add_station(&row);
+                        }
+                    });
+                    action_group.add_action(&a);
+                    menu.append(
+                        Some(rust_i18n::t!("radio_stations.add_menu").as_ref()),
+                        Some("add-station"),
+                    );
+                } else if is_playlist_header {
                     let a = gio::SimpleAction::new("new-playlist", None);
                     let tx_c = tx.clone();
                     a.connect_activate(move |_, _| {
@@ -929,9 +987,16 @@ mod tests {
         // This is the exact setup-time GAction used by every production row.
         // The harness drives the same target values installed by bind/unbind,
         // without constructing display-bound GTK widgets on headless CI.
-        let action = sidebar_row_action(&disconnect_tx, &delete_tx, move || {
-            opened_for_action.set(opened_for_action.get() + 1);
-        });
+        let stations_opened = Rc::new(Cell::new(0));
+        let stations_for_action = stations_opened.clone();
+        let action = sidebar_row_action(
+            &disconnect_tx,
+            &delete_tx,
+            move || {
+                opened_for_action.set(opened_for_action.get() + 1);
+            },
+            move || stations_for_action.set(stations_for_action.get() + 1),
+        );
         let activate = |source: Option<&SourceObject>| {
             let current = source.and_then(sidebar_button_action);
             let target = sidebar_button_action_target(current.as_ref());
@@ -994,6 +1059,21 @@ mod tests {
         assert_eq!(opened.get(), 1);
         assert_empty(&disconnect_rx);
         assert_empty(&delete_rx);
+
+        // Recycle once more for My Stations: its + opens Add Station only.
+        assert_eq!(stations_opened.get(), 0);
+        let my_stations = SourceObject::source(
+            "My Stations",
+            crate::ui::radio::MY_STATIONS_SOURCE_KEY,
+            "starred-symbolic",
+        );
+        activate(Some(&my_stations));
+        assert_eq!(stations_opened.get(), 1);
+        assert_eq!(opened.get(), 1);
+        assert_empty(&disconnect_rx);
+        assert_empty(&delete_rx);
+        activate(None);
+        assert_eq!(stations_opened.get(), 1);
     }
 
     #[test]

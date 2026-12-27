@@ -71,7 +71,8 @@ and hardware checks, listed as V5 in [`task.md`](task.md).
   file becomes a new track.
 - **Playlist formats.** XSPF is the only import and export format; Copy to Device also writes an
   `.m3u8` file next to the copied tracks. Apple Music/iTunes XML, Google Takeout CSV, and M3U are
-  not read, and matching is exact, never fuzzy.
+  not imported, and matching is exact, never fuzzy. (Saved radio stations read a station playlist
+  only to find its stream.)
 - **Backup and restore** needs a product decision on what a consistent snapshot includes.
 - **Apple code signing and notarization** is a distribution decision, not planned feature work.
 
@@ -89,7 +90,8 @@ Current: [Last.fm scrobbling](lastfm-scrobbling.md), [equalizer](equalizer.md),
 [source-scoped playlists](source-scoped-playlists.md),
 [Subsonic playlist sync](subsonic-playlist-sync.md),
 [Rhythmbox migration](rhythmbox-migration.md), [ratings](ratings.md),
-[playback history](playback-history.md), [native paths](native-path-authority-design.md), and the
+[playback history](playback-history.md), [native paths](native-path-authority-design.md),
+[custom radio stations](custom-radio-stations.md), and the
 [release component policy](release-component-policy.md).
 
 Superseded, kept for background: [offline media](offline-media.md) and the
