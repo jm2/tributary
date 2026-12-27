@@ -13,6 +13,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   sidebar and below the browser, and puts them back the next time it starts. In a window of
   another size they keep the same share of it. The sidebar and the browser also start a little
   larger, so longer playlist names and more browser rows fit. (#522)
+- **Column widths** — Column widths you drag in the track list are now remembered the next time
+  Tributary starts, and Reset to Defaults under Visible Columns in Preferences puts them back too.
+  The internet radio lists keep widths of their own. Dragging the edge of a column after Title now
+  moves only that edge and the columns after it, instead of the columns before it; the last column
+  takes up any spare width until you resize the window, when Title takes it again. (#521)
 
 ## [0.8.0] — 2026-12-24
 

@@ -3546,7 +3546,7 @@ mod tests {
         fn new() -> Self {
             let (admission, _commands) =
                 crate::ui::library_commands::LibraryCommandAdmission::channel();
-            let (tracklist, track_store, status_label, column_view, _, _) =
+            let (tracklist, track_store, status_label, column_view, _, _, _) =
                 crate::ui::tracklist::build_tracklist(&[], admission);
             let master_tracks = Rc::new(RefCell::new(Vec::new()));
             let app_config = Rc::new(RefCell::new(crate::ui::preferences::AppConfig::default()));
@@ -4025,7 +4025,10 @@ mod tests {
                 crate::ui::preferences::widget_tests::separator_gutters_join_visible_panes_around_hidden_ones();
                 crate::ui::preferences::widget_tests::column_state_is_keyed_by_id_under_a_non_english_locale();
                 crate::ui::preferences::widget_tests::radio_columns_keep_their_ids();
+                crate::ui::preferences::widget_tests::reset_puts_back_the_built_column_widths();
                 crate::ui::tracklist::widget_tests::columns_fill_a_wide_view_and_keep_their_set_widths();
+                crate::ui::tracklist::widget_tests::dragging_a_column_moves_only_the_columns_after_it();
+                crate::ui::tracklist::widget_tests::dragged_widths_are_saved_and_radio_keeps_its_own();
                 crate::ui::narrow::widget_tests::every_level_moves_the_same_widgets_and_back();
                 crate::ui::narrow::widget_tests::choosing_a_source_closes_the_sidebar_and_names_the_window();
                 crate::ui::narrow::widget_tests::the_narrowest_browser_shows_one_pane_named_by_its_filter();

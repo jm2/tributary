@@ -1822,6 +1822,7 @@ pub(crate) fn build_window(
         column_view,
         sort_model,
         server_playlist_status_shell,
+        column_widths,
     ) = tracklist::build_tracklist(&empty_tracks, library_commands.clone());
 
     // ── Shared playback state ────────────────────────────────────────
@@ -1999,6 +2000,7 @@ pub(crate) fn build_window(
         sidebar_selection: &sidebar_selection,
         browser: &browser_widget,
         column_view: &column_view,
+        column_widths: &column_widths,
         app_config: &app_config,
         active_source_key: &active_source_key,
     });
@@ -3578,6 +3580,20 @@ pub(crate) fn build_window(
         preferences::apply_column_order(&column_view, &cfg.column_order);
         preferences::update_browser_visibility(&browser_widget, &cfg.browser_views);
     }
+    // Column widths: the saved ones now, and each one the user drags later.
+    {
+        let source_key = active_source_key.clone();
+        column_widths.persist(
+            app_config.clone(),
+            config_saves.clone(),
+            Rc::new(move || {
+                source_key
+                    .try_borrow()
+                    .ok()
+                    .map(|key| super::radio::is_radio_backend(&key))
+            }),
+        );
+    }
 
     // ── Persist column order on drag-and-drop reorder ────────────────
     // GTK commits a header drag in two synchronous steps — the dragged
@@ -3754,6 +3770,7 @@ pub(crate) fn build_window(
         let win = window.clone();
         let layout = preferences::LayoutTargets {
             column_view: column_view.clone(),
+            column_widths: column_widths.clone(),
             browser_box: browser_widget.clone(),
             active_source_key: active_source_key.clone(),
         };

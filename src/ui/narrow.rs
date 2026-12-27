@@ -23,6 +23,7 @@ use super::context_menu::ContextMenuPopupFn;
 use super::header_bar::HeaderBarWidgets;
 use super::objects::SourceObject;
 use super::preferences::AppConfig;
+use super::tracklist::ColumnWidths;
 use browser_tabs::BrowserTabs;
 use compact_columns::CompactColumns;
 use fitted_bin::FittedBin;
@@ -44,6 +45,7 @@ pub struct Parts<'a> {
     pub sidebar_selection: &'a gtk::SingleSelection,
     pub browser: &'a gtk::Box,
     pub column_view: &'a gtk::ColumnView,
+    pub column_widths: &'a ColumnWidths,
     pub app_config: &'a Rc<RefCell<AppConfig>>,
     pub active_source_key: &'a Rc<RefCell<String>>,
 }
@@ -281,6 +283,7 @@ impl NarrowLayout {
         let tabs = BrowserTabs::new(parts.browser, parts.app_config);
         let columns = CompactColumns::new(
             parts.column_view,
+            parts.column_widths,
             parts.app_config,
             parts.active_source_key,
             &track_menu,
@@ -784,7 +787,8 @@ pub mod widget_tests {
         let (browser, browser_state) =
             build_browser(tracks, false, false, 48, Box::new(|_, _, _, _, _| {}));
         let (admission, _commands) = LibraryCommandAdmission::channel();
-        let (tracklist, _, _, column_view, _, _) = build_tracklist(tracks, admission);
+        let (tracklist, _, _, column_view, _, _, column_widths) =
+            build_tracklist(tracks, admission);
         let app_config = Rc::new(RefCell::new(AppConfig::default()));
         preferences::apply_column_visibility(&column_view, &app_config.borrow().visible_columns);
         let store = gtk::gio::ListStore::new::<SourceObject>();
@@ -817,6 +821,7 @@ pub mod widget_tests {
             sidebar_selection: &sources,
             browser: &browser,
             column_view: &column_view,
+            column_widths: &column_widths,
             app_config: &app_config,
             active_source_key: &Rc::new(RefCell::new(String::new())),
         });
