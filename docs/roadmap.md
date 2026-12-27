@@ -1,6 +1,6 @@
 # Tributary roadmap
 
-Last reviewed: 2026-12-24.
+Last reviewed: 2026-12-27.
 
 This page describes where Tributary is heading. It is a direction, not a release promise.
 **GitHub issues are the source of truth** for scope, acceptance, and state;
@@ -48,15 +48,12 @@ and hardware checks, listed as V5 in [`task.md`](task.md).
 2. **Flathub ([#266]).** The application ID now matches the repository, as Flathub requires. What's
    left is the submission: a Flathub repository with the manifest and generated Cargo sources,
    and answers to the review's questions about the drive-access permissions.
-3. **UI refinement ([#29]).** The separator, item-count, and alignment changes are merged; a
-   visual and accessibility sign-off remains ([acceptance-p2.3-c.md](acceptance-p2.3-c.md)).
 
 ## Waiting for a decision
 
 - **Non-UTF-8 file names ([#258]).** Such files are refused with a notice. Keeping tracks stored
   by older versions (instead of removing them at the next scan) and indexing these files
   losslessly would need a schema change.
-- **Android phones over MTP ([#8]).** Copy to Device works with mounted storage only.
 - **Opening several files from the file manager** plays the first valid one; queueing all of them
   needs a product decision.
 
@@ -97,8 +94,6 @@ Current: [Last.fm scrobbling](lastfm-scrobbling.md), [equalizer](equalizer.md),
 Superseded, kept for background: [offline media](offline-media.md) and the
 [AirPlay sender design](airplay-sender-design.md).
 
-[#8]: https://github.com/jm2/tributary/issues/8
-[#29]: https://github.com/jm2/tributary/issues/29
 [#46]: https://github.com/jm2/tributary/issues/46
 [#50]: https://github.com/jm2/tributary/issues/50
 [#258]: https://github.com/jm2/tributary/issues/258
