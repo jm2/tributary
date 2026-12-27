@@ -68,6 +68,7 @@ use localization_catalog::*;
 mod android;
 mod architecture;
 mod audio;
+mod credentials;
 mod daap;
 mod db;
 mod desktop_integration;
