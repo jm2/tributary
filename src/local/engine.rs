@@ -14,8 +14,8 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter,
-    QuerySelect, Set, Statement, TransactionTrait,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait,
+    PaginatorTrait, QueryFilter, QuerySelect, Set, Statement, TransactionTrait,
 };
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
@@ -24,6 +24,7 @@ use uuid::Uuid;
 use walkdir::WalkDir;
 
 use super::backend::LocalBackend;
+use super::native_path;
 use super::root_authority::{AbsenceProof, BoundDirectory, BoundFile, RootAuthorityLease};
 use super::tag_parser::{self, ParsedTrack};
 use super::tag_writer;
@@ -78,16 +79,17 @@ pub enum LibraryEvent {
     FullSync(Vec<Track>),
     /// A single track was added or updated.
     TrackUpserted(Box<Track>),
-    /// A track was removed (by file_path).
-    TrackRemoved(String),
+    /// A track was removed, named by its exact native path.
+    TrackRemoved(PathBuf),
     /// Scan progress: (files_scanned, total_files).
     ScanProgress(u64, u64),
     /// Initial scan complete.
     ScanComplete,
-    /// A scan or the watcher refused this many audio files, not reported
-    /// before in this session, because their names are not valid UTF-8 and
-    /// so cannot be stored as an exact library path.
-    UnsupportedFileNamesSkipped(usize),
+    /// The library keeps this many tracks from an earlier version whose
+    /// stored location could not prove which file they named (#258). They
+    /// keep their ratings, history and playlist entries but cannot be played.
+    /// Sent once per session, after the first scan that finds any.
+    UnmatchedLegacyTracksKept(usize),
     /// Playlists and their authoritative editability/link presentation loaded
     /// from one joined database snapshot.
     PlaylistsLoaded(PlaylistSidebarSnapshot),
@@ -748,6 +750,17 @@ fn paths_overlap(left: &Path, right: &Path) -> bool {
     left.starts_with(right) || right.starts_with(left)
 }
 
+/// Where `row` sits for deciding which library root holds it: its exact
+/// native path, or, for a row with no provable file, its display text.
+///
+/// Roots are always valid UTF-8, and a lossy rendering keeps every valid UTF-8
+/// prefix of a name intact, so display text never places a row outside a root
+/// that natively holds it. It is never used to open or match a file.
+fn row_root_location(row: &track::Model) -> PathBuf {
+    row.native_file_path()
+        .unwrap_or_else(|| PathBuf::from(&row.file_path))
+}
+
 fn path_is_descendant(path: &Path, root: &Path) -> bool {
     path.strip_prefix(root)
         .is_ok_and(|relative| !relative.as_os_str().is_empty())
@@ -951,16 +964,21 @@ async fn forget_tracks_outside_library_roots(
         .select_only()
         .column(track::Column::Id)
         .column(track::Column::FilePath)
-        .into_tuple::<(String, String)>()
+        .column(track::Column::NativePath)
+        .into_tuple::<(String, String, Option<Vec<u8>>)>()
         .all(&transaction)
         .await?
         .into_iter()
-        .filter(|(_, path)| {
-            !kept_roots
-                .iter()
-                .any(|root| Path::new(path).starts_with(root))
+        .filter(|(_, display, native)| {
+            // A row with no provable file is placed by its display text, as
+            // in `row_root_location`; removing its folder removes it too.
+            let location = native
+                .as_deref()
+                .and_then(|key| native_path::decode(key).ok())
+                .unwrap_or_else(|| PathBuf::from(display));
+            !kept_roots.iter().any(|root| location.starts_with(root))
         })
-        .map(|(id, _)| id)
+        .map(|(id, _, _)| id)
         .collect();
     // Bounded statements keep each delete below SQLite's parameter limit.
     for ids in forgotten.chunks(500) {
@@ -1114,7 +1132,7 @@ async fn root_reauthorization_receipt_is_consistent(
     let tracks = track::Entity::find().all(db).await?;
     Ok(!tracks
         .iter()
-        .any(|row| path_is_descendant(Path::new(&row.file_path), &request.old_path)))
+        .any(|row| path_is_descendant(&row_root_location(row), &request.old_path)))
 }
 
 fn validate_reauthorization_database_scopes(
@@ -1193,7 +1211,7 @@ async fn prepare_root_reauthorization(
     let tracks = track::Entity::find().all(db).await?;
     let remembered_tracks = tracks
         .iter()
-        .filter(|row| path_is_descendant(Path::new(&row.file_path), &request.old_path))
+        .filter(|row| path_is_descendant(&row_root_location(row), &request.old_path))
         .count();
     if old_state.is_none() && remembered_tracks == 0 {
         return Err(anyhow::anyhow!(
@@ -1324,34 +1342,47 @@ where
         let rows = track::Entity::find().all(&transaction).await?;
         if rows
             .iter()
-            .any(|row| path_is_descendant(Path::new(&row.file_path), &request.new_path))
+            .any(|row| path_is_descendant(&row_root_location(row), &request.new_path))
         {
             return Err(anyhow::anyhow!(
                 "reauthorization destination already owns indexed tracks"
             ));
         }
 
+        // Rows move by their exact native paths, so a name that is not valid
+        // UTF-8 below the root moves losslessly. A row with no provable file
+        // moves only its display text and stays without a file.
         let mut moves = Vec::new();
         let mut destinations = HashSet::new();
         for row in &rows {
-            let source_path = Path::new(&row.file_path);
-            if !path_is_descendant(source_path, &request.old_path) {
+            let exact = row.native_file_path();
+            let source_path = exact
+                .clone()
+                .unwrap_or_else(|| PathBuf::from(&row.file_path));
+            if !path_is_descendant(&source_path, &request.old_path) {
                 continue;
             }
             let destination =
-                retarget_descendant_path(source_path, &request.old_path, &request.new_path)
+                retarget_descendant_path(&source_path, &request.old_path, &request.new_path)
                     .ok_or_else(|| {
                         anyhow::anyhow!("reauthorization source contains an unsafe track path")
                     })?;
-            let destination = destination.to_str().ok_or_else(|| {
-                anyhow::anyhow!("reauthorization produced a non-UTF-8 track path")
-            })?;
-            if !destinations.insert(destination.to_string()) {
-                return Err(anyhow::anyhow!(
-                    "reauthorization track paths collide at the destination"
-                ));
-            }
-            moves.push((row.clone(), destination.to_string()));
+            let native = match exact {
+                Some(_) => {
+                    if !destinations.insert(destination.clone()) {
+                        return Err(anyhow::anyhow!(
+                            "reauthorization track paths collide at the destination"
+                        ));
+                    }
+                    Some(native_path::encode(&destination).map_err(|error| {
+                        anyhow::anyhow!(
+                            "reauthorization produced an unstorable track path: {error}"
+                        )
+                    })?)
+                }
+                None => row.native_path.clone(),
+            };
+            moves.push((row.clone(), native_path::display_text(&destination), native));
         }
         if moves.is_empty() && current_old_state.is_none() {
             return Err(anyhow::anyhow!(
@@ -1359,17 +1390,19 @@ where
             ));
         }
         if rows.iter().any(|row| {
-            destinations.contains(&row.file_path)
-                && !path_is_descendant(Path::new(&row.file_path), &request.old_path)
+            row.native_file_path().is_some_and(|path| {
+                destinations.contains(&path) && !path_is_descendant(&path, &request.old_path)
+            })
         }) {
             return Err(anyhow::anyhow!(
                 "reauthorization would overwrite an existing destination track"
             ));
         }
 
-        for (row, destination) in moves {
+        for (row, display, native) in moves {
             let mut active: track::ActiveModel = row.into();
-            active.file_path = Set(destination);
+            active.file_path = Set(display);
+            active.native_path = Set(native);
             active.update(&transaction).await?;
         }
 
@@ -1472,8 +1505,6 @@ struct RootScan {
     audio_files: Vec<(PathBuf, String)>,
     /// Private siblings an interrupted tag save left behind.
     tag_write_debris: Vec<PathBuf>,
-    /// Audio files refused because their names are not valid UTF-8.
-    unsupported_names: Vec<PathBuf>,
     errors: Vec<String>,
     device_id: Option<String>,
     mount_generation: Option<u64>,
@@ -2344,7 +2375,7 @@ fn partition_stale_mount_scopes(
             || mounted_roots.iter().any(|mounted| mounted == scope)
             || tracks
                 .iter()
-                .any(|track| Path::new(&track.file_path).starts_with(scope))
+                .any(|track| row_root_location(track).starts_with(scope))
     })
 }
 
@@ -2420,7 +2451,6 @@ where
             root,
             audio_files: Vec::new(),
             tag_write_debris: Vec::new(),
-            unsupported_names: Vec::new(),
             device_id: None,
             mount_generation: None,
             authority_lease: None,
@@ -2440,7 +2470,6 @@ where
                 root,
                 audio_files: Vec::new(),
                 tag_write_debris: Vec::new(),
-                unsupported_names: Vec::new(),
                 device_id: None,
                 mount_generation: None,
                 authority_lease: None,
@@ -2467,7 +2496,6 @@ where
                         root,
                         audio_files: Vec::new(),
                         tag_write_debris: Vec::new(),
-                        unsupported_names: Vec::new(),
                         device_id,
                         mount_generation: None,
                         authority_lease: None,
@@ -2491,7 +2519,6 @@ where
                 root,
                 audio_files: Vec::new(),
                 tag_write_debris: Vec::new(),
-                unsupported_names: Vec::new(),
                 device_id,
                 mount_generation: None,
                 authority_lease,
@@ -2513,7 +2540,6 @@ where
                 root,
                 audio_files: Vec::new(),
                 tag_write_debris: Vec::new(),
-                unsupported_names: Vec::new(),
                 device_id,
                 mount_generation: Some(mount_generation),
                 authority_lease,
@@ -2538,7 +2564,6 @@ where
     let AudioFileEnumeration {
         audio_files,
         private_siblings: tag_write_debris,
-        unsupported_names,
         errors: traversal_errors,
     } = enumerate_audio_files(&root, root_boundary, exclusions);
     errors.extend(traversal_errors);
@@ -2585,7 +2610,6 @@ where
         root,
         audio_files,
         tag_write_debris,
-        unsupported_names,
         errors,
         device_id,
         mount_generation: Some(mount_generation),
@@ -2602,54 +2626,48 @@ struct AudioFileEnumeration {
     audio_files: Vec<PathBuf>,
     /// Private siblings an interrupted tag save left behind.
     private_siblings: Vec<PathBuf>,
-    /// Audio files refused because their names are not valid UTF-8.
-    unsupported_names: Vec<PathBuf>,
     errors: Vec<String>,
 }
 
-/// Whether the library can index `path`.
+/// Whether the library can store `path` exactly as a native key (see
+/// [`native_path::encode`]).
 ///
-/// A library row stores its path as UTF-8 text, and that text is the file's
-/// identity for scanning, playback, and tag writes. A native name that is not
-/// valid UTF-8 has no exact text form: a lossy conversion would collapse
-/// distinct names into one row, or alias a file literally named with U+FFFD.
-/// Such a file is refused rather than indexed under a false identity.
-fn is_indexable_library_path(path: &Path) -> bool {
-    path.to_str().is_some()
-}
-
-/// Unsupported names already logged and reported in this session, so repeated
-/// scans and watcher events report each file once.
-static REPORTED_UNSUPPORTED_NAMES: std::sync::LazyLock<std::sync::Mutex<HashSet<PathBuf>>> =
-    std::sync::LazyLock::new(Default::default);
-
-/// Log each unsupported name not reported before in this session and return
-/// how many were new. A name is logged only in its escaped debug form, so no
-/// raw non-UTF-8 bytes reach the log.
-fn register_unsupported_names<'a>(paths: impl IntoIterator<Item = &'a PathBuf>) -> usize {
-    let mut reported = REPORTED_UNSUPPORTED_NAMES
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let mut newly_reported = 0;
-    for path in paths {
-        if reported.insert(path.clone()) {
-            warn!(
-                path = ?path,
-                "Skipping an audio file whose name is not valid UTF-8; the library cannot index it"
-            );
-            newly_reported += 1;
+/// Every name a supported platform can give a file under an absolute root
+/// qualifies, whatever its encoding: a name that is not valid UTF-8 is
+/// indexed under its exact bytes (#258). Anything else — a relative or `..`
+/// path, a NUL, an absurd length — is refused rather than stored under some
+/// other key. A refusal is logged in escaped form, never as raw bytes.
+fn is_storable_library_path(path: &Path) -> bool {
+    match native_path::encode(path) {
+        Ok(_) => true,
+        Err(error) => {
+            warn!(path = ?path, %error, "Skipping a path the library cannot store exactly");
+            false
         }
     }
-    newly_reported
+}
+
+/// Whether a raw watcher event path could ever be stored (see
+/// [`native_path::check_representable`]). A name with a NUL or beyond the key
+/// bound is dropped here, before it can pair with a rename or mark a scope.
+/// Absolute, canonical form is checked where each path is stored or looked up.
+fn is_representable_watched_path(path: &Path) -> bool {
+    match native_path::check_representable(path) {
+        Ok(()) => true,
+        Err(error) => {
+            warn!(path = ?path, %error, "Ignoring a changed path the library cannot store exactly");
+            false
+        }
+    }
 }
 
 /// Enumerate the audio files under `directory` using the one indexing policy
 /// every scope shares, together with any private tag-write siblings.
 ///
-/// An audio file whose name is not valid UTF-8 is never returned as indexable
-/// (see [`is_indexable_library_path`]); it is listed in `unsupported_names` so
-/// the caller can report it. That refusal is policy, not a traversal error, so
-/// it leaves the scope's completeness unchanged.
+/// An audio file whose path cannot be stored exactly is never returned (see
+/// [`is_storable_library_path`]). That refusal is policy, not a traversal
+/// error, so it leaves the scope's completeness unchanged: no row can depend
+/// on a file that was never indexed.
 ///
 /// Symlinks are never followed: the notify watcher does not follow them either,
 /// so following here would index files that are never watched for changes, and
@@ -2728,8 +2746,7 @@ where
             }
             Ok(entry) if entry.file_type().is_file() && tag_parser::is_audio_file(entry.path()) => {
                 let path = entry.into_path();
-                if !is_indexable_library_path(&path) {
-                    found.unsupported_names.push(path);
+                if !is_storable_library_path(&path) {
                     continue;
                 }
                 if let Err(error) = observe(&path) {
@@ -2749,7 +2766,7 @@ where
 #[derive(Debug, Default)]
 struct DirectoryRenameScan {
     audio_files: Vec<PathBuf>,
-    observed_files: HashMap<String, BoundFile>,
+    observed_files: HashMap<PathBuf, BoundFile>,
     errors: Vec<String>,
 }
 
@@ -2783,8 +2800,7 @@ impl DirectoryRenameScan {
         }
 
         for path in &self.audio_files {
-            let key = path.to_string_lossy();
-            let Some(expected) = self.observed_files.get(key.as_ref()) else {
+            let Some(expected) = self.observed_files.get(path) else {
                 return false;
             };
             if expected.validate(lease).is_err() {
@@ -2845,8 +2861,6 @@ fn scan_renamed_directory(
     // No exclusions: a pair whose subtree owns another scan scope is rejected
     // before it reaches this traversal (`subtree_owns_another_scope`).
     let mut observed_files = HashMap::new();
-    // Files refused for unsupported names were never indexed, so no row can
-    // follow them here; the scan that first met them already reported them.
     let AudioFileEnumeration {
         audio_files,
         mut errors,
@@ -2858,10 +2872,15 @@ fn scan_renamed_directory(
                 path.display()
             )
         })?;
-        let key = path.to_string_lossy().into_owned();
-        if observed_files.insert(key.clone(), bound_file).is_some() {
+        // Keys are exact native paths, so this guard can only fire for a
+        // traversal that reports one file twice; it stays fail-closed.
+        if observed_files
+            .insert(path.to_path_buf(), bound_file)
+            .is_some()
+        {
             return Err(format!(
-                "multiple renamed files collapse to the persisted path key: {key}"
+                "a renamed file was observed twice: {}",
+                path.display()
             ));
         }
         Ok(())
@@ -2891,7 +2910,7 @@ fn directory_identity_destinations(
     remove_paths: &HashSet<PathBuf>,
     deferred_paths: &HashSet<PathBuf>,
     dirty_directory_scopes: &HashSet<PathBuf>,
-) -> HashSet<String> {
+) -> HashSet<PathBuf> {
     let dirty_scopes: Vec<&Path> = upsert_paths
         .iter()
         .chain(remove_paths.iter())
@@ -2911,7 +2930,7 @@ fn directory_identity_destinations(
                 .iter()
                 .any(|dirty| path.starts_with(dirty) || source_path.starts_with(dirty))
         })
-        .map(|path| path.to_string_lossy().into_owned())
+        .cloned()
         .collect()
 }
 
@@ -3036,12 +3055,16 @@ fn most_specific_root_for_path<'a>(path: &Path, roots: &'a [PathBuf]) -> Option<
         .max_by_key(|root| root.components().count())
 }
 
+/// Whether a complete, authoritative scan proves the file at `path` gone.
+///
+/// Membership is by exact native path: a different file that merely renders
+/// to the same display text can neither keep a row alive nor evict it.
 fn should_remove_stale_track(
     path: &Path,
-    on_disk_paths: &HashSet<String>,
+    on_disk_paths: &HashSet<PathBuf>,
     root_scans: &[RootScan],
 ) -> bool {
-    if on_disk_paths.contains(path.to_string_lossy().as_ref()) {
+    if on_disk_paths.contains(path) {
         return false;
     }
 
@@ -4583,7 +4606,40 @@ async fn initial_scan_shutdown_aware(
         discovery,
         scan_write_txn,
     )
-    .await
+    .await?;
+    // Once per session: the startup scan is the only one that reports.
+    if !cancellation.is_cancelled() {
+        report_unmatched_legacy_tracks(db, tx).await;
+    }
+    Ok(())
+}
+
+/// Tell the user how many tracks the library keeps without a file (#258):
+/// rows from an earlier version whose stored location could not prove which
+/// file they named. They are never deleted, guessed, or reused for a file a
+/// scan finds; the notice explains why they cannot be played.
+async fn report_unmatched_legacy_tracks(
+    db: &DatabaseConnection,
+    tx: &async_channel::Sender<LibraryEvent>,
+) {
+    match track::Entity::find()
+        .filter(track::Column::NativePath.is_null())
+        .count(db)
+        .await
+    {
+        Ok(0) => {}
+        Ok(count) => {
+            info!(
+                count,
+                "Keeping tracks whose files could not be identified exactly"
+            );
+            let count = usize::try_from(count).unwrap_or(usize::MAX);
+            let _ = tx
+                .send(LibraryEvent::UnmatchedLegacyTracksKept(count))
+                .await;
+        }
+        Err(error) => warn!(%error, "Could not count tracks without an exact file"),
+    }
 }
 
 async fn initial_scan_with_root_trust_guards(
@@ -4707,9 +4763,13 @@ async fn initial_scan_with_control(
     // Preload existing rows once so the per-file loop can decide needs_update
     // from memory instead of issuing one SELECT per file. The same snapshot is
     // reused for the stale-removal pass below.
-    let existing_by_path: HashMap<&str, &track::Model> = existing_tracks
+    //
+    // Rows are keyed by their exact native paths. A row without one (#258)
+    // names no provable file, so no file the scan finds can match, refresh,
+    // or remove it.
+    let existing_by_path: HashMap<PathBuf, &track::Model> = existing_tracks
         .iter()
-        .map(|model| (model.file_path.as_str(), model))
+        .filter_map(|model| Some((model.native_file_path()?, model)))
         .collect();
     let persisted_by_path: HashMap<&str, &library_root::Model> = persisted_roots
         .iter()
@@ -4739,7 +4799,7 @@ async fn initial_scan_with_control(
         let existing_track_count = existing_tracks
             .iter()
             .filter(|row| {
-                most_specific_root_for_path(Path::new(&row.file_path), &evidence_roots)
+                most_specific_root_for_path(&row_root_location(row), &evidence_roots)
                     == Some(scan.root.as_path())
             })
             .count();
@@ -4805,7 +4865,7 @@ async fn initial_scan_with_control(
         let existing_track_count = existing_tracks
             .iter()
             .filter(|row| {
-                most_specific_root_for_path(Path::new(&row.file_path), &evidence_roots)
+                most_specific_root_for_path(&row_root_location(row), &evidence_roots)
                     == Some(scan.root.as_path())
             })
             .count();
@@ -5069,15 +5129,20 @@ async fn initial_scan_with_control(
     // path still opens the renamed file, so it can never be proven stale.
     // Rows without a file of their own are indexed by folded path so a newly
     // seen spelling can take the row over instead of duplicating the track.
-    let mut case_alias_rows: HashMap<String, Vec<&track::Model>> = HashMap::new();
+    // The folded text only nominates a candidate: the takeover happens only
+    // when the old native path opens the very file just found.
+    let mut case_alias_rows: HashMap<String, Vec<(PathBuf, &track::Model)>> = HashMap::new();
     {
         let enumerated: HashSet<&Path> = audio_files.iter().map(|(p, _)| p.as_path()).collect();
         for row in &existing_tracks {
-            if !enumerated.contains(Path::new(&row.file_path)) {
+            let Some(path) = row.native_file_path() else {
+                continue;
+            };
+            if !enumerated.contains(path.as_path()) {
                 case_alias_rows
-                    .entry(row.file_path.to_lowercase())
+                    .entry(native_path::display_text(&path).to_lowercase())
                     .or_default()
-                    .push(row);
+                    .push((path, row));
             }
         }
     }
@@ -5105,11 +5170,11 @@ async fn initial_scan_with_control(
             let _ = tx.send(LibraryEvent::ScanProgress(scanned, total)).await;
         }
 
-        let path_str = path.to_string_lossy().to_string();
-        on_disk_paths.insert(path_str.clone());
+        let path_str = native_path::display_text(path);
+        on_disk_paths.insert(path.clone());
 
         // Look up the existing row (if any) in the preloaded map.
-        let mut existing = existing_by_path.get(path_str.as_str()).copied();
+        let mut existing = existing_by_path.get(path).copied();
         let case_alias = if existing.is_none() {
             case_alias_rows
                 .get_mut(&path_str.to_lowercase())
@@ -5177,7 +5242,7 @@ async fn initial_scan_with_control(
             };
             let open_lease = authority_lease.clone();
             let open_path = path.clone();
-            let alias_path = case_alias.map(|row| PathBuf::from(&row.file_path));
+            let alias_path = case_alias.as_ref().map(|(alias, _)| alias.clone());
             let open_job = tokio::task::spawn_blocking(move || {
                 let observed_file = Arc::new(open_lease.open_regular_file(&open_path)?);
                 let parse_file = observed_file.try_clone_file()?;
@@ -5189,12 +5254,12 @@ async fn initial_scan_with_control(
                 .await
             {
                 Some(Ok(Ok((observed_file, parse_file, alias_is_same_file)))) => {
-                    if let Some(row) = case_alias.filter(|_| alias_is_same_file) {
+                    if let Some((alias, row)) = case_alias.filter(|_| alias_is_same_file) {
                         // Retarget the old spelling's row, keeping its
                         // identity, history, rating and playlist links. Its
                         // old path is not stale: it names this same file.
                         info!(from = %row.file_path, to = %path_str, "Retargeting track after a case-only rename");
-                        on_disk_paths.insert(row.file_path.clone());
+                        on_disk_paths.insert(alias);
                         existing = Some(row);
                     }
                     (observed_file, parse_file)
@@ -5468,8 +5533,13 @@ async fn initial_scan_with_control(
     // can't discard the FullSync/ScanComplete that follow.
     let mut removed_paths = Vec::new();
     if content_mutations_allowed {
+        // Only rows with an exact native path can be proven stale. A row
+        // without one (#258) is kept whatever the disk holds.
         for row in &existing_tracks {
-            let row_path = Path::new(&row.file_path);
+            let Some(native) = row.native_file_path() else {
+                continue;
+            };
+            let row_path = native.as_path();
             if !should_remove_stale_track(row_path, &on_disk_paths, &root_scans) {
                 continue;
             }
@@ -5611,7 +5681,7 @@ async fn initial_scan_with_control(
             .await
             {
                 Ok(GuardedTrackDeleteOutcome::Deleted) => {
-                    removed_paths.push(row.file_path.clone());
+                    removed_paths.push(row_path.to_path_buf());
                 }
                 Ok(GuardedTrackDeleteOutcome::Missing) => {}
                 Ok(GuardedTrackDeleteOutcome::GuardRejected) => {
@@ -5665,19 +5735,6 @@ async fn initial_scan_with_control(
     if !trust_requests.is_empty() {
         let _ = tx
             .send(LibraryEvent::RootTrustRequired(trust_requests))
-            .await;
-    }
-    // Only a root whose content this scan could index has files it refused;
-    // an unauthorized root indexes nothing, whatever its names.
-    let skipped = register_unsupported_names(
-        root_scans
-            .iter()
-            .filter(|scan| scan.content_authorized)
-            .flat_map(|scan| &scan.unsupported_names),
-    );
-    if skipped > 0 {
-        let _ = tx
-            .send(LibraryEvent::UnsupportedFileNamesSkipped(skipped))
             .await;
     }
     let _ = tx.send(LibraryEvent::ScanComplete).await;
@@ -6336,11 +6393,7 @@ where
         }
         (Err(_), true) => return Ok(false),
     };
-    let path_key = path.to_string_lossy().into_owned();
-    let row = track::Entity::find()
-        .filter(track::Column::FilePath.eq(&path_key))
-        .one(db)
-        .await?;
+    let row = find_track_by_native_path(db, path).await?;
     let Some(row) = row else {
         return Ok(false);
     };
@@ -6465,9 +6518,6 @@ struct WatcherBatch {
     /// exact destination replacement invalidates every descendant mapping.
     dirty_directory_scopes: HashSet<PathBuf>,
     identity_changed_roots: HashSet<PathBuf>,
-    /// Audio files seen under names that are not valid UTF-8. They never
-    /// enter the sets above (see [`WatcherBatch::admit_indexable_path`]).
-    unsupported_names: HashSet<PathBuf>,
     tracked_rename_from: HashMap<usize, PathBuf>,
     adjacent_untracked_rename_from: Option<PathBuf>,
     reconciliation_required: bool,
@@ -6494,7 +6544,9 @@ impl WatcherBatch {
                 true
             }
         });
-        event.paths.retain(|path| self.admit_indexable_path(path));
+        event
+            .paths
+            .retain(|path| is_representable_watched_path(path));
         if event.paths.is_empty() {
             self.adjacent_untracked_rename_from = None;
             return;
@@ -6608,31 +6660,6 @@ impl WatcherBatch {
             }
             _ => {}
         }
-    }
-
-    /// Keep only paths the library can index (see
-    /// [`is_indexable_library_path`]), so no rename, removal, or upsert is
-    /// ever keyed by a lossy rendering of a native name.
-    ///
-    /// A refused audio file is remembered for the user-facing report. A
-    /// refused directory may hold audio files the report should count, so it
-    /// asks for the scan that finds them. Anything else — a vanished name, or
-    /// a non-audio file — has nothing to index or report. A rename with one
-    /// refused side never pairs: its supported side is handled on its own, as
-    /// a removal, an upsert, or a reconciliation scan, which is exact because
-    /// the refused name never had a row.
-    fn admit_indexable_path(&mut self, path: &Path) -> bool {
-        if is_indexable_library_path(path) {
-            return true;
-        }
-        match watcher_upsert_path_kind(path) {
-            Ok(WatcherUpsertPathKind::Directory) => self.reconciliation_required = true,
-            Ok(WatcherUpsertPathKind::RegularFile) if tag_parser::is_audio_file(path) => {
-                self.unsupported_names.insert(path.to_path_buf());
-            }
-            _ => {}
-        }
-        false
     }
 
     fn record_remove(&mut self, path: PathBuf) {
@@ -7450,13 +7477,6 @@ async fn process_directory_events(
             continue;
         }
 
-        let skipped = register_unsupported_names(&batch.unsupported_names);
-        if skipped > 0 {
-            let _ = tx
-                .send(LibraryEvent::UnsupportedFileNamesSkipped(skipped))
-                .await;
-        }
-
         if batch.is_empty() {
             continue;
         }
@@ -7648,15 +7668,16 @@ async fn process_directory_events(
                     .await;
                     match outcome {
                         Ok(RenameTrackOutcome::Renamed { model, displaced }) => {
-                            let _ = tx
-                                .send(LibraryEvent::TrackRemoved(
-                                    pair.from.to_string_lossy().into_owned(),
-                                ))
-                                .await;
+                            let _ = tx.send(LibraryEvent::TrackRemoved(pair.from.clone())).await;
                             if let Some(displaced) = displaced {
-                                let displaced = *displaced;
+                                // The displaced row was found by its exact
+                                // native path, which is the destination.
                                 let _ = tx
-                                    .send(LibraryEvent::TrackRemoved(displaced.file_path))
+                                    .send(LibraryEvent::TrackRemoved(
+                                        displaced
+                                            .native_file_path()
+                                            .unwrap_or_else(|| pair.to.clone()),
+                                    ))
                                     .await;
                             }
                             let _ = tx
@@ -7853,12 +7874,12 @@ async fn process_directory_events(
                             // indexed — added while the app was closed, or created
                             // inside the destination during the debounce window —
                             // still need their own parse and insert.
-                            let claimed: HashSet<&str> = moved
+                            let claimed: HashSet<PathBuf> = moved
                                 .iter()
-                                .map(|(_, model)| model.file_path.as_str())
+                                .filter_map(|(_, model)| model.native_file_path())
                                 .collect();
                             for file in &scan.audio_files {
-                                if !claimed.contains(file.to_string_lossy().as_ref()) {
+                                if !claimed.contains(file) {
                                     batch.upsert_paths.insert(file.clone());
                                 }
                             }
@@ -7892,12 +7913,11 @@ async fn process_directory_events(
 
         // Process removals.
         for path in &batch.remove_paths {
-            let path_str = path.to_string_lossy().to_string();
-            debug!(path = %path_str, "File removed (debounced)");
+            debug!(path = %path.display(), "File removed (debounced)");
             match delete_track_if_root_stable(db.as_ref(), &mut root_cache, music_dirs, path).await
             {
                 Ok(true) => {
-                    let _ = tx.send(LibraryEvent::TrackRemoved(path_str)).await;
+                    let _ = tx.send(LibraryEvent::TrackRemoved(path.clone())).await;
                     track_mutation_committed = true;
                 }
                 Ok(false) => {
@@ -7976,7 +7996,6 @@ async fn process_directory_events(
                         // watcher reported as an ambiguous Modify). Remove the
                         // stale DB row instead of leaving an orphan that fails
                         // to play.
-                        let path_str = path.to_string_lossy().to_string();
                         match delete_track_if_root_stable(
                             db.as_ref(),
                             &mut root_cache,
@@ -7986,7 +8005,7 @@ async fn process_directory_events(
                         .await
                         {
                             Ok(true) => {
-                                let _ = tx.send(LibraryEvent::TrackRemoved(path_str)).await;
+                                let _ = tx.send(LibraryEvent::TrackRemoved(path.clone())).await;
                                 track_mutation_committed = true;
                             }
                             Ok(false) => {}
@@ -8047,10 +8066,7 @@ async fn process_directory_events(
                                 continue;
                             }
                         }
-                        let path_str = parsed.file_path.clone();
-                        let existing = track::Entity::find()
-                            .filter(track::Column::FilePath.eq(&path_str))
-                            .one(db.as_ref())
+                        let existing = find_track_by_native_path(db.as_ref(), &parsed.file_path)
                             .await
                             .ok()
                             .flatten();
@@ -8201,6 +8217,21 @@ async fn process_directory_events(
 // Database helpers
 // ---------------------------------------------------------------------------
 
+/// The row whose exact native path is `path`, if any.
+///
+/// This is the only way a file finds its row: display text never identifies
+/// a file, so two names that render alike can never share or swap a row.
+async fn find_track_by_native_path<C>(db: &C, path: &Path) -> anyhow::Result<Option<track::Model>>
+where
+    C: ConnectionTrait,
+{
+    let key = native_path::encode(path)?;
+    Ok(track::Entity::find()
+        .filter(track::Column::NativePath.eq(key))
+        .one(db)
+        .await?)
+}
+
 /// Insert or update a track in the database, returning the final Model.
 async fn upsert_track<C>(
     db: &C,
@@ -8217,16 +8248,18 @@ where
         // Update existing
         let mut active: track::ActiveModel = row.clone().into();
         apply_parsed_track_fields(&mut active, parsed, mtime);
+        active.native_path = Set(Some(native_path::encode(&parsed.file_path)?));
 
         let model = active.update(db).await?;
-        debug!(path = %parsed.file_path, "Updated track in database");
+        debug!(path = %parsed.file_path.display(), "Updated track in database");
         Ok(model)
     } else {
         // Insert new
         let id = Uuid::new_v4().to_string();
         let active = track::ActiveModel {
             id: Set(id),
-            file_path: Set(parsed.file_path.clone()),
+            file_path: Set(native_path::display_text(&parsed.file_path)),
+            native_path: Set(Some(native_path::encode(&parsed.file_path)?)),
             title: Set(parsed.title.clone()),
             artist_name: Set(parsed.artist_name.clone()),
             album_artist_name: Set(parsed.album_artist_name.clone()),
@@ -8249,7 +8282,7 @@ where
         };
 
         let model = active.insert(db).await?;
-        debug!(path = %parsed.file_path, "Inserted new track into database");
+        debug!(path = %parsed.file_path.display(), "Inserted new track into database");
         Ok(model)
     }
 }
@@ -8337,7 +8370,7 @@ fn apply_parsed_track_fields(
     parsed: &ParsedTrack,
     date_modified: String,
 ) {
-    active.file_path = Set(parsed.file_path.clone());
+    active.file_path = Set(native_path::display_text(&parsed.file_path));
     active.title = Set(parsed.title.clone());
     active.artist_name = Set(parsed.artist_name.clone());
     active.album_artist_name = Set(parsed.album_artist_name.clone());
@@ -8381,27 +8414,20 @@ where
     F: FnOnce() -> Fut,
     Fut: std::future::Future<Output = bool>,
 {
-    let from_path = from.to_string_lossy().into_owned();
-    let to_path = to.to_string_lossy().into_owned();
-    if parsed.is_some_and(|parsed| parsed.file_path != to_path) {
+    if parsed.is_some_and(|parsed| parsed.file_path != to) {
         return Err(anyhow::anyhow!(
             "parsed rename destination does not match the paired target path"
         ));
     }
+    let to_key = native_path::encode(to)?;
     let transaction = crate::db::begin_write(db).await?;
 
     let result: anyhow::Result<RenameTrackOutcome> = async {
-        let Some(source) = track::Entity::find()
-            .filter(track::Column::FilePath.eq(&from_path))
-            .one(&transaction)
-            .await?
-        else {
+        let Some(source) = find_track_by_native_path(&transaction, from).await? else {
             return Ok(RenameTrackOutcome::SourceMissing);
         };
 
-        let displaced = track::Entity::find()
-            .filter(track::Column::FilePath.eq(&to_path))
-            .one(&transaction)
+        let displaced = find_track_by_native_path(&transaction, to)
             .await?
             .filter(|destination| destination.id != source.id);
         if let Some(destination) = &displaced {
@@ -8414,7 +8440,8 @@ where
             upsert_track(&transaction, parsed, Some(&source)).await?
         } else {
             let mut active: track::ActiveModel = source.into();
-            active.file_path = Set(to_path);
+            active.file_path = Set(native_path::display_text(to));
+            active.native_path = Set(Some(to_key));
             active.update(&transaction).await?
         };
 
@@ -8450,7 +8477,7 @@ enum RenameDirectoryOutcome {
     Renamed {
         /// `(previous path, retargeted row)` for every descendant that kept its
         /// identity.
-        moved: Vec<(String, track::Model)>,
+        moved: Vec<(PathBuf, track::Model)>,
         /// Stale rows evicted from a destination path before it was claimed.
         displaced: usize,
         /// Indexed descendants with no file at the mirrored destination. Their
@@ -8464,7 +8491,8 @@ enum RenameDirectoryOutcome {
 /// rename in one transaction.
 ///
 /// Row IDs, `date_added`, play counts, and playlist references survive; only
-/// `file_path` moves. A directory rename changes no file content, so tags are
+/// the path moves, by exact native path, so a descendant whose name is not
+/// valid UTF-8 moves losslessly. A row with no exact path (#258) never moves. A directory rename changes no file content, so tags are
 /// not reparsed and `date_modified` is left alone.
 ///
 /// `destination_files` is the completed scoped traversal of `to`. A descendant
@@ -8478,19 +8506,18 @@ async fn rename_directory_rows<F, Fut>(
     db: &DatabaseConnection,
     from: &Path,
     to: &Path,
-    destination_files: &HashSet<String>,
+    destination_files: &HashSet<PathBuf>,
     commit_guard: F,
 ) -> anyhow::Result<RenameDirectoryOutcome>
 where
     F: FnOnce() -> Fut,
     Fut: std::future::Future<Output = bool>,
 {
-    // The watcher pairs only indexable paths, which are valid UTF-8, so this
-    // text is exact. Matching through `Path` keeps the prefix component-wise,
-    // so `/music/Album` cannot capture the sibling `/music/Album2`.
-    let from_prefix = PathBuf::from(from.to_string_lossy().into_owned());
-    let to_prefix = PathBuf::from(to.to_string_lossy().into_owned());
-    if from_prefix.starts_with(&to_prefix) || to_prefix.starts_with(&from_prefix) {
+    // Matching through `Path` keeps the prefix component-wise, so
+    // `/music/Album` cannot capture the sibling `/music/Album2`.
+    let from_prefix = from;
+    let to_prefix = to;
+    if from_prefix.starts_with(to_prefix) || to_prefix.starts_with(from_prefix) {
         return Err(anyhow::anyhow!(
             "paired directory rename source and destination overlap"
         ));
@@ -8501,35 +8528,41 @@ where
     let result: anyhow::Result<RenameDirectoryOutcome> = async {
         let rows = track::Entity::find().all(&transaction).await?;
 
-        let mut moves: Vec<(track::Model, String)> = Vec::new();
+        let mut moves: Vec<(track::Model, PathBuf, PathBuf)> = Vec::new();
         let mut unmapped = 0usize;
         for row in &rows {
-            let Ok(relative) = Path::new(&row.file_path).strip_prefix(&from_prefix) else {
+            let Some(source) = row.native_file_path() else {
+                continue;
+            };
+            let Ok(relative) = source.strip_prefix(from_prefix) else {
                 continue;
             };
             if relative.as_os_str().is_empty() {
                 continue;
             }
-            let destination = to_prefix.join(relative).to_string_lossy().into_owned();
+            let destination = to_prefix.join(relative);
             if destination_files.contains(&destination) {
-                moves.push((row.clone(), destination));
+                moves.push((row.clone(), source.clone(), destination));
             } else {
                 unmapped += 1;
             }
         }
 
-        // `tracks.file_path` is unique. The filesystem cannot leave a file
+        // `tracks.native_path` is unique. The filesystem cannot leave a file
         // parked at a destination path — a directory rename only succeeds onto
         // an empty destination — but a stale row can still sit there, left by a
         // scan that was never authoritative enough to delete it. Evict it before
         // its path is claimed, or the update aborts on the unique index.
-        let claimed: HashSet<&str> = moves
+        let claimed: HashSet<&Path> = moves
             .iter()
-            .map(|(_, destination)| destination.as_str())
+            .map(|(_, _, destination)| destination.as_path())
             .collect();
         let mut displaced = 0usize;
         for row in &rows {
-            if claimed.contains(row.file_path.as_str()) {
+            if row
+                .native_file_path()
+                .is_some_and(|path| claimed.contains(path.as_path()))
+            {
                 track::Entity::delete_by_id(&row.id)
                     .exec(&transaction)
                     .await?;
@@ -8538,10 +8571,11 @@ where
         }
 
         let mut moved = Vec::with_capacity(moves.len());
-        for (row, destination) in moves {
-            let previous = row.file_path.clone();
+        for (row, previous, destination) in moves {
+            let key = native_path::encode(&destination)?;
             let mut active: track::ActiveModel = row.into();
-            active.file_path = Set(destination);
+            active.file_path = Set(native_path::display_text(&destination));
+            active.native_path = Set(Some(key));
             moved.push((previous, active.update(&transaction).await?));
         }
 
@@ -8665,7 +8699,7 @@ pub fn db_model_to_track(model: &track::Model) -> Track {
         composer: model.composer.clone(),
         genre: model.genre.clone(),
         year: model.year,
-        file_path: Some(model.file_path.clone()),
+        file_path: model.native_file_path(),
         stream_url: None,
         cover_art_url: None,
         date_added: chrono::DateTime::parse_from_rfc3339(&model.date_added)
@@ -8892,6 +8926,8 @@ mod tests {
             .expect("moved track exists");
         let mut expected_track = original.clone();
         expected_track.file_path = destination_path.to_string_lossy().into_owned();
+        expected_track.native_path =
+            Some(native_path::encode(&destination_path).expect("encode destination"));
         assert_eq!(moved, expected_track, "only the path may change");
 
         let moved_entry = playlist_entry::Entity::find_by_id(&entry.id)
@@ -10288,12 +10324,12 @@ mod tests {
                 _ => None,
             })
             .expect("confirmation scan publishes FullSync");
-        assert!(full_sync.iter().any(|track| {
-            track.file_path.as_deref() == Some(in_batch_path.to_string_lossy().as_ref())
-        }));
-        assert!(full_sync.iter().any(|track| {
-            track.file_path.as_deref() == Some(victim_path.to_string_lossy().as_ref())
-        }));
+        assert!(full_sync
+            .iter()
+            .any(|track| { track.file_path.as_deref() == Some(in_batch_path.as_path()) }));
+        assert!(full_sync
+            .iter()
+            .any(|track| { track.file_path.as_deref() == Some(victim_path.as_path()) }));
 
         // The queued backlog remove applied only after the confirmation
         // boundary, against the re-confirmed root.
@@ -10518,14 +10554,61 @@ mod tests {
         std::ffi::OsString::from_vec(bytes)
     }
 
-    /// Two names that differ only in an invalid byte collapse to the same
-    /// lossy text, which is also the exact text of a third file literally
-    /// named with U+FFFD. Only that literal name is exact, so only it is
-    /// indexable.
+    /// A rename-test row stored under the exact native `path`, however it
+    /// renders as text.
+    async fn insert_native_test_track(
+        db: &DatabaseConnection,
+        id: &str,
+        path: &Path,
+        play_count: i32,
+    ) -> track::Model {
+        let row = insert_rename_test_track(
+            db,
+            id,
+            &native_path::display_text(path),
+            "Native",
+            play_count,
+        )
+        .await;
+        let mut active: track::ActiveModel = row.into();
+        active.native_path = Set(Some(
+            native_path::encode(path).expect("storable fixture path"),
+        ));
+        active
+            .update(db)
+            .await
+            .expect("store the exact native path")
+    }
+
+    /// Give a row inserted by raw SQL the key its exact display text proves,
+    /// as the migration does for rows stored before native keys.
+    async fn mark_exact_native_path(db: &DatabaseConnection, id: &str, text: &str) {
+        let row = track::Entity::find_by_id(id)
+            .one(db)
+            .await
+            .expect("load raw fixture row")
+            .expect("raw fixture row exists");
+        let mut active: track::ActiveModel = row.into();
+        active.native_path = Set(native_path::encode_exact_display_text(text));
+        active
+            .update(db)
+            .await
+            .expect("store the fixture's native path");
+    }
+
+    fn native_paths(rows: &[track::Model]) -> HashSet<PathBuf> {
+        rows.iter()
+            .map(|row| row.native_file_path().expect("an exact native path"))
+            .collect()
+    }
+
+    /// Two names that differ only in an invalid byte render to the same text,
+    /// which is also the exact text of a third file literally named with
+    /// U+FFFD. All three are distinct files, so all three are indexable.
     #[cfg(target_os = "linux")]
     #[test]
-    fn enumeration_refuses_names_that_are_not_utf8_but_keeps_a_literal_replacement_character() {
-        let library = TestDirectory::new("unsupported-names-enumeration");
+    fn enumeration_indexes_non_utf8_names_beside_a_literal_replacement_character() {
+        let library = TestDirectory::new("native-names-enumeration");
         let first = library.path().join(non_utf8_name("a", 0xff, "wav"));
         let second = library.path().join(non_utf8_name("a", 0xfe, "wav"));
         let literal = library.path().join("a\u{FFFD}.wav");
@@ -10536,32 +10619,78 @@ mod tests {
         assert_eq!(first.to_string_lossy(), literal.to_string_lossy());
 
         let mut found = enumerate_audio_files(library.path(), None, &[]);
-        found.unsupported_names.sort();
+        found.audio_files.sort();
 
-        assert!(
-            found.errors.is_empty(),
-            "a refusal is not a traversal error"
-        );
-        assert_eq!(found.audio_files, vec![literal]);
-        let mut expected = vec![first, second];
+        assert!(found.errors.is_empty());
+        let mut expected = vec![first, second, literal];
         expected.sort();
-        assert_eq!(found.unsupported_names, expected);
+        assert_eq!(found.audio_files, expected);
     }
 
-    /// End to end through the scanner: neither colliding invalid name gets a
-    /// row, the literal U+FFFD file is indexed under its exact path, and the
-    /// UI hears about the two refusals once per session, before the scan
-    /// completes.
+    /// A path the library cannot store exactly is still refused, without a
+    /// traversal error: there is no other key it could be stored under.
+    #[test]
+    fn storable_paths_are_exactly_those_with_a_native_key() {
+        let root = std::env::temp_dir();
+        assert!(is_storable_library_path(&root.join("song.flac")));
+        assert!(!is_storable_library_path(Path::new("relative/song.flac")));
+        assert!(!is_storable_library_path(
+            &root.join("..").join("song.flac")
+        ));
+        let too_long = root.join("x".repeat(native_path::MAX_NATIVE_PATH_KEY_BYTES));
+        assert!(!is_storable_library_path(&too_long));
+    }
+
+    /// Watcher events are screened only for names that could never be
+    /// stored; their absolute, canonical form is checked where they are used.
+    #[test]
+    fn watcher_batch_drops_only_names_that_could_never_be_stored() {
+        use notify::event::CreateKind;
+
+        let root = std::env::temp_dir();
+        let too_long = root.join("x".repeat(native_path::MAX_NATIVE_PATH_KEY_BYTES));
+        let mut batch = WatcherBatch::default();
+        for path in [too_long, PathBuf::from("relative/song.flac")] {
+            batch.collect(
+                notify::Event::new(notify::EventKind::Create(CreateKind::File)).add_path(path),
+            );
+        }
+        batch.finish();
+        assert_eq!(
+            batch.upsert_paths,
+            HashSet::from([PathBuf::from("relative/song.flac")])
+        );
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+
+            let with_nul = root.join(std::ffi::OsStr::from_bytes(b"a\0b.flac"));
+            let mut batch = WatcherBatch::default();
+            batch.collect(
+                notify::Event::new(notify::EventKind::Create(CreateKind::File)).add_path(with_nul),
+            );
+            batch.finish();
+            assert!(batch.upsert_paths.is_empty());
+        }
+    }
+
+    /// End to end through the scanner: each colliding name gets its own row
+    /// under its exact native path, a repeated scan keeps every identity, and
+    /// the published snapshot carries the exact paths, never the shared text.
     #[cfg(target_os = "linux")]
     #[tokio::test]
-    async fn scan_indexes_no_unsupported_name_and_reports_each_once() {
+    async fn scan_indexes_each_name_under_its_exact_native_path() {
         let db = rename_test_database().await;
-        let directory = TestDirectory::new("unsupported-names-scan");
+        let directory = TestDirectory::new("native-names-scan");
         create_root_marker(directory.path()).expect("create root marker");
-        write_minimal_wav(&directory.path().join(non_utf8_name("a", 0xff, "wav")));
-        write_minimal_wav(&directory.path().join(non_utf8_name("a", 0xfe, "wav")));
+        let first = directory.path().join(non_utf8_name("a", 0xff, "wav"));
+        let second = directory.path().join(non_utf8_name("a", 0xfe, "wav"));
         let literal = directory.path().join("a\u{FFFD}.wav");
-        write_minimal_wav(&literal);
+        for path in [&first, &second, &literal] {
+            write_minimal_wav(path);
+        }
+        let expected = HashSet::from([first.clone(), second.clone(), literal.clone()]);
         let music_dirs = [directory.path().to_path_buf()];
         let (event_tx, event_rx) = async_channel::unbounded();
 
@@ -10575,18 +10704,25 @@ mod tests {
         .expect("first scan");
 
         let rows = track::Entity::find().all(&db).await.expect("query tracks");
-        let paths: Vec<&str> = rows.iter().map(|row| row.file_path.as_str()).collect();
-        assert_eq!(paths, vec![literal.to_str().expect("UTF-8 literal name")]);
+        assert_eq!(native_paths(&rows), expected);
+        let display = literal.to_str().expect("UTF-8 literal name");
+        assert!(rows.iter().all(|row| row.file_path == display));
+        let identities: HashMap<PathBuf, String> = rows
+            .iter()
+            .map(|row| (row.native_file_path().unwrap(), row.id.clone()))
+            .collect();
         let events: Vec<_> = std::iter::from_fn(|| event_rx.try_recv().ok()).collect();
-        let reported = events
+        let published: HashSet<PathBuf> = events
             .iter()
-            .position(|event| matches!(event, LibraryEvent::UnsupportedFileNamesSkipped(2)))
-            .unwrap_or_else(|| panic!("the scan reports both refusals: {events:?}"));
-        let completed = events
+            .find_map(|event| match event {
+                LibraryEvent::FullSync(tracks) => Some(tracks),
+                _ => None,
+            })
+            .expect("the scan publishes a FullSync")
             .iter()
-            .position(|event| matches!(event, LibraryEvent::ScanComplete))
-            .expect("the scan completes");
-        assert!(reported < completed);
+            .map(|track| track.file_path.clone().expect("a local path"))
+            .collect();
+        assert_eq!(published, expected);
 
         initial_scan(
             &db,
@@ -10597,26 +10733,65 @@ mod tests {
         .await
         .expect("second scan");
 
-        let events: Vec<_> = std::iter::from_fn(|| event_rx.try_recv().ok()).collect();
-        assert!(
-            !events
-                .iter()
-                .any(|event| matches!(event, LibraryEvent::UnsupportedFileNamesSkipped(_))),
-            "names already reported this session are not reported again: {events:?}"
-        );
-        assert_eq!(
-            track::Entity::find()
-                .all(&db)
-                .await
-                .expect("query tracks")
-                .len(),
-            1
-        );
+        let rows = track::Entity::find().all(&db).await.expect("query tracks");
+        let again: HashMap<PathBuf, String> = rows
+            .iter()
+            .map(|row| (row.native_file_path().unwrap(), row.id.clone()))
+            .collect();
+        assert_eq!(again, identities, "a rescan keeps every identity");
+    }
+
+    /// Stale removal is exact: removing one of two names that render alike
+    /// removes only its row, and the other keeps its identity and history.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn an_authoritative_scan_removes_only_the_name_that_left() {
+        let db = rename_test_database().await;
+        let directory = TestDirectory::new("native-names-stale");
+        create_root_marker(directory.path()).expect("create root marker");
+        let gone = directory.path().join(non_utf8_name("a", 0xff, "wav"));
+        let kept = directory.path().join(non_utf8_name("a", 0xfe, "wav"));
+        write_minimal_wav(&gone);
+        write_minimal_wav(&kept);
+        let music_dirs = [directory.path().to_path_buf()];
+        let (event_tx, _event_rx) = async_channel::unbounded();
+
+        initial_scan(
+            &db,
+            &music_dirs,
+            &event_tx,
+            &test_playlist_sidebar_refresh(),
+        )
+        .await
+        .expect("enrolling scan");
+        let kept_id = track::Entity::find()
+            .all(&db)
+            .await
+            .expect("query tracks")
+            .into_iter()
+            .find(|row| row.native_file_path().as_deref() == Some(kept.as_path()))
+            .expect("the kept name has a row")
+            .id;
+        std::fs::remove_file(&gone).expect("remove one name");
+
+        initial_scan(
+            &db,
+            &music_dirs,
+            &event_tx,
+            &test_playlist_sidebar_refresh(),
+        )
+        .await
+        .expect("reconciling scan");
+
+        let rows = track::Entity::find().all(&db).await.expect("query tracks");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, kept_id);
+        assert_eq!(rows[0].native_file_path(), Some(kept));
     }
 
     /// Canonically equivalent names in different Unicode normalization forms
-    /// are distinct files on Linux. Each is valid UTF-8, so each keeps its
-    /// own exact row; nothing is normalized into a shared identity.
+    /// are distinct files on Linux, so each keeps its own exact row; nothing
+    /// is normalized into a shared identity.
     #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn scan_keeps_differently_normalized_names_as_distinct_tracks() {
@@ -10639,32 +10814,26 @@ mod tests {
         .expect("scan");
 
         let rows = track::Entity::find().all(&db).await.expect("query tracks");
-        let paths: HashSet<&str> = rows.iter().map(|row| row.file_path.as_str()).collect();
-        assert_eq!(
-            paths,
-            HashSet::from([
-                composed.to_str().expect("UTF-8 name"),
-                decomposed.to_str().expect("UTF-8 name"),
-            ])
-        );
+        assert_eq!(native_paths(&rows), HashSet::from([composed, decomposed]));
     }
 
-    /// An earlier build stored an invalid name through a lossy conversion.
-    /// The file is still there, but the stored text names no file, and the
-    /// refused name no longer keeps that row alive as playable: the next
-    /// authoritative scan removes it like any other missing track.
+    /// An earlier build stored an invalid name through a lossy conversion, so
+    /// the upgrade kept the row without a native path (#258). The file is
+    /// still there, but nothing proves the row named it: a scan neither
+    /// deletes the row nor hands it the file, which gets a row of its own.
+    /// The startup report counts the row that was kept.
     #[cfg(target_os = "linux")]
     #[tokio::test]
-    async fn an_authoritative_scan_removes_a_legacy_lossy_row() {
+    async fn an_authoritative_scan_keeps_a_row_whose_file_was_never_proven() {
         let db = rename_test_database().await;
-        let directory = TestDirectory::new("unsupported-names-legacy-row");
+        let directory = TestDirectory::new("native-names-quarantine");
         create_root_marker(directory.path()).expect("create root marker");
         let present = directory.path().join("present.wav");
         write_minimal_wav(&present);
         let invalid = directory.path().join(non_utf8_name("legacy", 0xff, "wav"));
         write_minimal_wav(&invalid);
         let music_dirs = [directory.path().to_path_buf()];
-        let (event_tx, _event_rx) = async_channel::unbounded();
+        let (event_tx, event_rx) = async_channel::unbounded();
 
         initial_scan(
             &db,
@@ -10675,7 +10844,8 @@ mod tests {
         .await
         .expect("enrolling scan");
         let lossy = invalid.to_string_lossy().into_owned();
-        insert_rename_test_track(&db, "legacy-lossy", &lossy, "Legacy", 4).await;
+        let legacy = insert_rename_test_track(&db, "legacy-lossy", &lossy, "Legacy", 4).await;
+        assert_eq!(legacy.native_path, None, "lossy text proves no file");
 
         initial_scan(
             &db,
@@ -10687,20 +10857,55 @@ mod tests {
         .expect("reconciling scan");
 
         let rows = track::Entity::find().all(&db).await.expect("query tracks");
-        let paths: Vec<&str> = rows.iter().map(|row| row.file_path.as_str()).collect();
-        assert_eq!(paths, vec![present.to_str().expect("UTF-8 fixture")]);
+        assert_eq!(rows.len(), 3, "{rows:?}");
+        let kept = rows
+            .iter()
+            .find(|row| row.id == "legacy-lossy")
+            .expect("the unproven row is kept");
+        assert_eq!(kept.native_path, None);
+        assert_eq!((kept.play_count, kept.rating), (4, Some(88)));
+        let indexed: HashSet<PathBuf> = rows
+            .iter()
+            .filter_map(track::Model::native_file_path)
+            .collect();
+        assert_eq!(indexed, HashSet::from([present, invalid]));
+
+        let _ = std::iter::from_fn(|| event_rx.try_recv().ok()).count();
+        report_unmatched_legacy_tracks(&db, &event_tx).await;
+        assert!(matches!(
+            event_rx.try_recv(),
+            Ok(LibraryEvent::UnmatchedLegacyTracksKept(1))
+        ));
     }
 
-    /// The watcher applies the same boundary: an invalid name never reaches
-    /// the upsert, removal, or rename sets, so no row is keyed by its lossy
-    /// text; a rename with one refused side degrades to the other side on its
-    /// own; and a refused directory asks for the scan that reports its files.
+    /// Nothing is reported when every row names its file exactly.
+    #[tokio::test]
+    async fn a_library_without_unproven_rows_reports_nothing() {
+        let db = rename_test_database().await;
+        insert_rename_test_track(
+            &db,
+            "exact",
+            &native_path::fixture_path("/music/exact.flac"),
+            "Exact",
+            1,
+        )
+        .await;
+        let (event_tx, event_rx) = async_channel::unbounded();
+
+        report_unmatched_legacy_tracks(&db, &event_tx).await;
+
+        assert!(event_rx.try_recv().is_err());
+    }
+
+    /// The watcher admits the same names the scanner does: invalid names are
+    /// upserted and paired as renames like any other, and a folder with an
+    /// invalid name is handled like any new folder.
     #[cfg(target_os = "linux")]
     #[test]
-    fn watcher_batch_refuses_names_that_are_not_utf8() {
+    fn watcher_batch_admits_names_that_are_not_utf8() {
         use notify::event::{CreateKind, RenameMode};
 
-        let library = TestDirectory::new("unsupported-names-watcher");
+        let library = TestDirectory::new("native-names-watcher");
         let invalid = library.path().join(non_utf8_name("a", 0xff, "flac"));
         let literal = library.path().join("a\u{FFFD}.flac");
         std::fs::write(&invalid, b"audio").expect("create invalid name");
@@ -10714,44 +10919,44 @@ mod tests {
             );
         }
         created.finish();
-        assert_eq!(created.upsert_paths, HashSet::from([literal.clone()]));
-        assert_eq!(created.unsupported_names, HashSet::from([invalid.clone()]));
+        assert_eq!(created.upsert_paths, HashSet::from([invalid, literal]));
         assert!(!created.reconciliation_required);
 
-        let song = library.path().join("song.flac");
+        let song = library.path().join(non_utf8_name("song", 0xff, "flac"));
         let renamed = library.path().join(non_utf8_name("song", 0xfe, "flac"));
         std::fs::write(&renamed, b"audio").expect("create renamed file");
         let mut rename = WatcherBatch::default();
-        let mut from = rename_event(RenameMode::From, &[], Some(9));
-        from = from.add_path(song.clone());
-        let mut to = rename_event(RenameMode::To, &[], Some(9));
-        to = to.add_path(renamed.clone());
-        rename.collect(from);
-        rename.collect(to);
+        rename.collect(rename_event(RenameMode::From, &[], Some(9)).add_path(song.clone()));
+        rename.collect(rename_event(RenameMode::To, &[], Some(9)).add_path(renamed.clone()));
         rename.finish();
-        assert!(rename.rename_pairs.is_empty());
-        assert_eq!(rename.remove_paths, HashSet::from([song]));
-        assert_eq!(rename.unsupported_names, HashSet::from([renamed]));
-        assert!(!rename.reconciliation_required);
+        assert!(
+            rename
+                .rename_pairs
+                .iter()
+                .any(|pair| pair.from == song && pair.to == renamed),
+            "{:?}",
+            rename.rename_pairs
+        );
 
         let folder = library.path().join(non_utf8_name("album", 0xff, "d"));
         std::fs::create_dir(&folder).expect("create invalid folder");
         let mut directory = WatcherBatch::default();
         directory.collect(
-            notify::Event::new(notify::EventKind::Create(CreateKind::Folder)).add_path(folder),
+            notify::Event::new(notify::EventKind::Create(CreateKind::Folder))
+                .add_path(folder.clone()),
         );
         directory.finish();
+        assert!(directory.dirty_directory_scopes.contains(&folder));
         assert!(directory.reconciliation_required);
-        assert!(directory.deferred_paths.is_empty() && directory.unsupported_names.is_empty());
     }
 
     /// End to end through the watcher loop: a new file with an invalid name
-    /// is reported to the UI without a row, an upsert, or a library rescan.
+    /// is indexed under its exact path and announced with that path.
     #[cfg(target_os = "linux")]
     #[tokio::test]
-    async fn watcher_reports_an_unsupported_name_without_indexing_or_rescanning() {
+    async fn watcher_indexes_a_new_non_utf8_name_under_its_exact_path() {
         let db = Arc::new(rename_test_database().await);
-        let fixture = TestDirectory::new("unsupported-names-watcher-loop");
+        let fixture = TestDirectory::new("native-names-watcher-loop");
         let root = fixture.path().to_path_buf();
         let marker = create_root_marker(&root)
             .expect("create durable root marker")
@@ -10783,7 +10988,7 @@ mod tests {
             .send(Ok(notify::Event::new(notify::EventKind::Create(
                 notify::event::CreateKind::File,
             ))
-            .add_path(invalid)))
+            .add_path(invalid.clone())))
             .await
             .expect("queue create event");
         drop(event_tx);
@@ -10807,17 +11012,158 @@ mod tests {
         let events: Vec<LibraryEvent> =
             std::iter::from_fn(|| library_event_rx.try_recv().ok()).collect();
         assert!(
-            matches!(
-                events.as_slice(),
-                [LibraryEvent::UnsupportedFileNamesSkipped(1)]
-            ),
+            events.iter().any(|event| matches!(
+                event,
+                LibraryEvent::TrackUpserted(track)
+                    if track.file_path.as_deref() == Some(invalid.as_path())
+            )),
             "{events:?}"
         );
-        assert!(track::Entity::find()
+        let rows = track::Entity::find()
             .all(db.as_ref())
             .await
-            .expect("query tracks")
-            .is_empty());
+            .expect("query tracks");
+        assert_eq!(native_paths(&rows), HashSet::from([invalid]));
+    }
+
+    /// A watched removal deletes the row of exactly the name that left; a row
+    /// whose name renders identically is untouched.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_watched_removal_deletes_only_the_exact_name() {
+        let db = rename_test_database().await;
+        let directory = TestDirectory::new("native-names-watched-removal");
+        create_root_marker(directory.path()).expect("create durable root identity");
+        let scan = scan_root(directory.path().to_path_buf());
+        persist_root_scan_status(&db, &scan, None, true, true, false)
+            .await
+            .expect("persist confirmed root");
+        let music_dirs = vec![directory.path().to_path_buf()];
+        let mut root_cache = WatcherRootCache::load(&db, &music_dirs)
+            .await
+            .expect("load watcher root state");
+        let removed = directory.path().join(non_utf8_name("a", 0xff, "mp3"));
+        let survivor = directory.path().join(non_utf8_name("a", 0xfe, "mp3"));
+        std::fs::write(&survivor, b"audio").expect("keep the survivor on disk");
+        insert_native_test_track(&db, "removed", &removed, 1).await;
+        insert_native_test_track(&db, "survivor", &survivor, 2).await;
+
+        assert!(
+            delete_track_if_root_stable(&db, &mut root_cache, &music_dirs, &removed)
+                .await
+                .expect("process removal")
+        );
+
+        let rows = track::Entity::find().all(&db).await.expect("query tracks");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, "survivor");
+        assert_eq!(rows[0].native_file_path(), Some(survivor));
+    }
+
+    /// A paired rename between two names that render to the same text moves
+    /// the row by its exact path, keeping its identity and history, and
+    /// evicts only a stale row at exactly the destination.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_rename_between_non_utf8_names_keeps_the_track_identity() {
+        let db = rename_test_database().await;
+        let music = Path::new("/music");
+        let from = music.join(non_utf8_name("song", 0xff, "flac"));
+        let to = music.join(non_utf8_name("song", 0xfe, "flac"));
+        let literal = music.join("song\u{FFFD}.flac");
+        insert_native_test_track(&db, "stable", &from, 17).await;
+        insert_native_test_track(&db, "stale-destination", &to, 1).await;
+        insert_native_test_track(&db, "literal", &literal, 3).await;
+
+        let outcome = rename_track_row(&db, &from, &to, None, || async { true })
+            .await
+            .expect("rename track row");
+        let RenameTrackOutcome::Renamed { model, displaced } = outcome else {
+            panic!("expected the rename to commit");
+        };
+        assert_eq!(model.id, "stable");
+        assert_eq!(
+            displaced.map(|row| row.id),
+            Some("stale-destination".to_string())
+        );
+
+        let rows = track::Entity::find().all(&db).await.expect("query tracks");
+        let by_id: HashMap<&str, &track::Model> =
+            rows.iter().map(|row| (row.id.as_str(), row)).collect();
+        assert_eq!(by_id.len(), 2);
+        assert_eq!(by_id["stable"].native_file_path(), Some(to.clone()));
+        assert_eq!(by_id["stable"].play_count, 17);
+        assert_eq!(by_id["stable"].file_path, native_path::display_text(&to));
+        assert_eq!(by_id["literal"].native_file_path(), Some(literal));
+    }
+
+    /// A directory rename moves descendants with invalid names losslessly.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_directory_rename_moves_non_utf8_descendants_exactly() {
+        let db = rename_test_database().await;
+        let music = Path::new("/music");
+        let from = music.join(non_utf8_name("album", 0xff, "d"));
+        let to = music.join(non_utf8_name("album", 0xfe, "d"));
+        let track = non_utf8_name("01", 0xfd, "flac");
+        insert_native_test_track(&db, "track-one", &from.join(&track), 11).await;
+
+        let outcome = rename_directory_rows(
+            &db,
+            &from,
+            &to,
+            &HashSet::from([to.join(&track)]),
+            || async { true },
+        )
+        .await
+        .expect("rename directory rows");
+        let RenameDirectoryOutcome::Renamed {
+            moved, unmapped, ..
+        } = outcome
+        else {
+            panic!("expected the directory rename to commit");
+        };
+        assert_eq!(unmapped, 0);
+        assert_eq!(moved.len(), 1);
+        assert_eq!(moved[0].0, from.join(&track));
+
+        let row = track::Entity::find_by_id("track-one")
+            .one(&db)
+            .await
+            .expect("load moved track")
+            .expect("moved track exists");
+        assert_eq!(row.native_file_path(), Some(to.join(&track)));
+        assert_eq!(row.play_count, 11);
+    }
+
+    /// A directory rename never moves a row without an exact path, even when
+    /// its display text lies under the renamed folder.
+    #[tokio::test]
+    async fn a_directory_rename_leaves_unproven_rows_in_place() {
+        let db = rename_test_database().await;
+        let from = directory_fixture_path("/music/Album");
+        let to = directory_fixture_path("/music/Renamed");
+        let lossy = format!("{}\u{FFFD}.flac", from.join("01").display());
+        insert_rename_test_track(&db, "unproven", &lossy, "Unproven", 2).await;
+
+        let outcome = rename_directory_rows(&db, &from, &to, &HashSet::new(), || async { true })
+            .await
+            .expect("rename directory rows");
+        let RenameDirectoryOutcome::Renamed {
+            moved, unmapped, ..
+        } = outcome
+        else {
+            panic!("expected the directory rename to commit");
+        };
+        assert!(moved.is_empty());
+        assert_eq!(unmapped, 0);
+        let row = track::Entity::find_by_id("unproven")
+            .one(&db)
+            .await
+            .expect("load unproven track")
+            .expect("unproven track exists");
+        assert_eq!(row.file_path, lossy);
+        assert_eq!(row.native_path, None);
     }
 
     #[test]
@@ -11118,7 +11464,7 @@ mod tests {
             })
             .collect();
         assert_eq!(upserted.len(), 1, "{events:?}");
-        assert_eq!(upserted[0].file_path.as_deref(), Some(track_key.as_str()));
+        assert_eq!(upserted[0].file_path.as_deref(), Some(track_path.as_path()));
         assert!(
             !events.iter().any(|event| matches!(
                 event,
@@ -11186,6 +11532,7 @@ mod tests {
         let model = track::Model {
             id: id.to_string(),
             file_path: path.to_string(),
+            native_path: crate::local::native_path::encode_exact_display_text(path),
             title: title.to_string(),
             artist_name: "Original Artist".to_string(),
             album_artist_name: Some("Original Album Artist".to_string()),
@@ -11214,10 +11561,9 @@ mod tests {
         db: &DatabaseConnection,
         track_id: &str,
     ) -> super::super::rhythmbox_import::RhythmboxImport {
-        #[cfg(windows)]
-        let imported_path = PathBuf::from(format!(r"C:\history\{track_id}.flac"));
-        #[cfg(not(windows))]
-        let imported_path = PathBuf::from(format!("/history/{track_id}.flac"));
+        let imported_path = PathBuf::from(native_path::fixture_path(&format!(
+            "/history/{track_id}.flac"
+        )));
         insert_rename_test_track(
             db,
             track_id,
@@ -11811,7 +12157,7 @@ mod tests {
 
     fn parsed_rename_track(path: &str, title: &str) -> ParsedTrack {
         ParsedTrack {
-            file_path: path.to_string(),
+            file_path: PathBuf::from(native_path::fixture_path(path)),
             title: title.to_string(),
             title_from_tag: true,
             artist_name: "Updated Artist".to_string(),
@@ -11863,7 +12209,7 @@ mod tests {
         let existing = insert_rename_test_track(
             &db,
             "guarded-update-track",
-            "/music/guarded.flac",
+            &native_path::fixture_path("/music/guarded.flac"),
             "Original",
             11,
         )
@@ -12039,7 +12385,7 @@ mod tests {
         let source = insert_rename_test_track(
             &db,
             "stable-track-id",
-            "/music/old.flac",
+            &native_path::fixture_path("/music/old.flac"),
             "Original Title",
             17,
         )
@@ -12058,8 +12404,8 @@ mod tests {
 
         let outcome = rename_track_row(
             &db,
-            Path::new("/music/old.flac"),
-            Path::new("/music/new.flac"),
+            Path::new(&native_path::fixture_path("/music/old.flac")),
+            Path::new(&native_path::fixture_path("/music/new.flac")),
             Some(&parsed),
             || async { true },
         )
@@ -12078,7 +12424,10 @@ mod tests {
             .await
             .expect("load renamed track")
             .expect("renamed track exists");
-        assert_eq!(renamed.file_path, "/music/new.flac");
+        assert_eq!(
+            renamed.file_path,
+            native_path::fixture_path("/music/new.flac")
+        );
         assert_eq!(renamed.title, "Updated Title");
         assert_eq!(renamed.artist_name, "Updated Artist");
         assert_eq!(renamed.play_count, 17);
@@ -12113,12 +12462,18 @@ mod tests {
             .create_regular_playlist("Overwrite")
             .await
             .expect("create playlist");
-        let source =
-            insert_rename_test_track(&db, "source-track", "/music/source.flac", "Source", 9).await;
+        let source = insert_rename_test_track(
+            &db,
+            "source-track",
+            &native_path::fixture_path("/music/source.flac"),
+            "Source",
+            9,
+        )
+        .await;
         let destination = insert_rename_test_track(
             &db,
             "destination-track",
-            "/music/destination.flac",
+            &native_path::fixture_path("/music/destination.flac"),
             "Destination",
             3,
         )
@@ -12135,8 +12490,8 @@ mod tests {
 
         let outcome = rename_track_row(
             &db,
-            Path::new("/music/source.flac"),
-            Path::new("/music/destination.flac"),
+            Path::new(&native_path::fixture_path("/music/source.flac")),
+            Path::new(&native_path::fixture_path("/music/destination.flac")),
             Some(&parsed),
             || async { true },
         )
@@ -12161,7 +12516,7 @@ mod tests {
                 .expect("query source track")
                 .expect("source survives")
                 .file_path,
-            "/music/destination.flac"
+            native_path::fixture_path("/music/destination.flac")
         );
 
         let entries = playlist_entry::Entity::find()
@@ -12183,13 +12538,18 @@ mod tests {
     #[tokio::test]
     async fn paired_rename_guard_rejection_rolls_back_every_database_change() {
         let db = rename_test_database().await;
-        let source =
-            insert_rename_test_track(&db, "guard-source", "/music/guard-source.flac", "Source", 4)
-                .await;
+        let source = insert_rename_test_track(
+            &db,
+            "guard-source",
+            &native_path::fixture_path("/music/guard-source.flac"),
+            "Source",
+            4,
+        )
+        .await;
         let destination = insert_rename_test_track(
             &db,
             "guard-destination",
-            "/music/guard-destination.flac",
+            &native_path::fixture_path("/music/guard-destination.flac"),
             "Destination",
             5,
         )
@@ -12199,8 +12559,8 @@ mod tests {
         assert!(matches!(
             rename_track_row(
                 &db,
-                Path::new("/music/guard-source.flac"),
-                Path::new("/music/guard-destination.flac"),
+                Path::new(&native_path::fixture_path("/music/guard-source.flac")),
+                Path::new(&native_path::fixture_path("/music/guard-destination.flac")),
                 Some(&parsed),
                 || async { false },
             )
@@ -12239,7 +12599,7 @@ mod tests {
         let source = insert_rename_test_track(
             &db,
             "rollback-source",
-            "/music/rollback-source.flac",
+            &native_path::fixture_path("/music/rollback-source.flac"),
             "Source",
             4,
         )
@@ -12247,7 +12607,7 @@ mod tests {
         let destination = insert_rename_test_track(
             &db,
             "rollback-destination",
-            "/music/rollback-destination.flac",
+            &native_path::fixture_path("/music/rollback-destination.flac"),
             "Destination",
             5,
         )
@@ -12280,8 +12640,10 @@ mod tests {
 
         assert!(rename_track_row(
             &db,
-            Path::new("/music/rollback-source.flac"),
-            Path::new("/music/rollback-destination.flac"),
+            Path::new(&native_path::fixture_path("/music/rollback-source.flac")),
+            Path::new(&native_path::fixture_path(
+                "/music/rollback-destination.flac"
+            )),
             Some(&parsed),
             || async { true },
         )
@@ -12346,6 +12708,12 @@ mod tests {
         )
         .await
         .expect("insert watcher track");
+        mark_exact_native_path(
+            &db,
+            "watcher-track",
+            &native_path::fixture_path("/music/watcher.flac"),
+        )
+        .await;
         let local_source_id = crate::architecture::SourceId::local();
         db.execute_unprepared(&format!(
             "INSERT INTO playlist_entries (
@@ -12366,7 +12734,7 @@ mod tests {
             .expect("watcher track exists");
         let unrelated_track = track::Model {
             id: "unrelated-track".to_string(),
-            file_path: "/music/unrelated.flac".to_string(),
+            file_path: native_path::fixture_path("/music/unrelated.flac"),
             title: "Unrelated Song".to_string(),
             ..watcher_track.clone()
         };
@@ -12699,7 +13067,7 @@ mod tests {
         assert_eq!(full_sync.len(), 1);
         assert!(full_sync
             .iter()
-            .all(|track| track.file_path.as_deref() != Some(missing.as_ref())));
+            .all(|track| track.file_path.as_deref() != Some(Path::new(missing.as_ref() as &str))));
     }
 
     /// A parser that settles inside its shutdown grace is *kept* by the
@@ -13994,15 +14362,15 @@ mod tests {
     /// Production rows come from `Path::to_string_lossy`; keeping synthetic DB
     /// paths in the same namespace prevents Windows-only slash mismatches.
     fn directory_fixture_path(path: &str) -> PathBuf {
-        path.split('/')
+        let normalized = path
+            .split('/')
             .filter(|component| !component.is_empty())
-            .fold(
-                PathBuf::from(std::path::MAIN_SEPARATOR.to_string()),
-                |mut result, component| {
-                    result.push(component);
-                    result
-                },
-            )
+            .fold(String::new(), |mut result, component| {
+                result.push('/');
+                result.push_str(component);
+                result
+            });
+        PathBuf::from(native_path::fixture_path(&normalized))
     }
 
     fn directory_fixture_key(path: &str) -> String {
@@ -14019,10 +14387,10 @@ mod tests {
         insert_rename_test_track(db, id, &directory_fixture_key(path), title, play_count).await
     }
 
-    fn destination_files(paths: &[&str]) -> HashSet<String> {
+    fn destination_files(paths: &[&str]) -> HashSet<PathBuf> {
         paths
             .iter()
-            .map(|path| directory_fixture_key(path))
+            .map(|path| directory_fixture_path(path))
             .collect()
     }
 
@@ -15594,7 +15962,7 @@ mod tests {
             event,
             LibraryEvent::FullSync(tracks)
                 if tracks.iter().any(|track| {
-                    track.file_path.as_deref() == Some(boundary_delivered.as_str())
+                    track.file_path.as_deref() == Some(Path::new(boundary_delivered.as_str()))
                 })
         )));
         for event in &events {
@@ -15602,7 +15970,7 @@ mod tests {
                 !matches!(
                     event,
                     LibraryEvent::TrackUpserted(track)
-                        if track.file_path.as_deref() == Some(boundary_delivered.as_str())
+                        if track.file_path.as_deref() == Some(Path::new(boundary_delivered.as_str()))
                 ),
                 "suppressed backlog must not be applied incrementally: {event:?}"
             );
@@ -15615,7 +15983,7 @@ mod tests {
             events[scan_boundary + 1..].iter().any(|event| matches!(
                 event,
                 LibraryEvent::TrackUpserted(track)
-                    if track.file_path.as_deref() == Some(racing_delivered.as_str())
+                    if track.file_path.as_deref() == Some(Path::new(racing_delivered.as_str()))
             )),
             "racing evidence survives the boundary and applies after it"
         );
@@ -15783,7 +16151,7 @@ mod tests {
         assert!(!events.iter().any(|event| matches!(
             event,
             LibraryEvent::TrackUpserted(track)
-                if track.file_path.as_deref() == Some(new_audio.to_string_lossy().as_ref())
+                if track.file_path.as_deref() == Some(new_audio.as_path())
         )));
     }
 
@@ -16867,7 +17235,6 @@ mod tests {
             root: nested.clone(),
             audio_files: Vec::new(),
             tag_write_debris: Vec::new(),
-            unsupported_names: Vec::new(),
             errors: vec!["simulated permission error".to_string()],
             device_id: Some("simulated-device".to_string()),
             mount_generation: Some(0),
@@ -17045,7 +17412,6 @@ mod tests {
             root: root.clone(),
             audio_files: Vec::new(),
             tag_write_debris: Vec::new(),
-            unsupported_names: Vec::new(),
             errors: Vec::new(),
             device_id: Some("underlying-mountpoint".to_string()),
             mount_generation: Some(0),
@@ -17067,7 +17433,6 @@ mod tests {
             root: root.clone(),
             audio_files: vec![(root.join("song.mp3"), String::new())],
             tag_write_debris: Vec::new(),
-            unsupported_names: Vec::new(),
             errors: Vec::new(),
             device_id: Some(format!("{ROOT_IDENTITY_PREFIX}{}", Uuid::new_v4())),
             mount_generation: Some(0),
@@ -17509,6 +17874,9 @@ mod tests {
         let model = track::Model {
             id: "watcher-race-track".to_string(),
             file_path: removed_path.to_string_lossy().into_owned(),
+            native_path: crate::local::native_path::encode_exact_display_text(
+                &removed_path.to_string_lossy(),
+            ),
             title: "Removed".to_string(),
             artist_name: "Artist".to_string(),
             album_artist_name: None,
@@ -17602,7 +17970,10 @@ mod tests {
     fn test_db_model_to_track_basic() {
         let model = track::Model {
             id: "550e8400-e29b-41d4-a716-446655440000".to_string(),
-            file_path: "/music/song.flac".to_string(),
+            file_path: native_path::fixture_path("/music/song.flac"),
+            native_path: crate::local::native_path::encode_exact_display_text(
+                &native_path::fixture_path("/music/song.flac"),
+            ),
             title: "Test Song".to_string(),
             artist_name: "Test Artist".to_string(),
             album_artist_name: Some("Test Album Artist".to_string()),
@@ -17650,7 +18021,10 @@ mod tests {
             track.last_played.map(|instant| instant.timestamp_millis()),
             Some(1_748_776_400_123)
         );
-        assert_eq!(track.file_path, Some("/music/song.flac".to_string()));
+        assert_eq!(
+            track.file_path,
+            Some(PathBuf::from(native_path::fixture_path("/music/song.flac")))
+        );
         assert!(track.stream_url.is_none());
         assert!(track.cover_art_url.is_none());
         assert!(track.date_added.is_some());
@@ -17662,6 +18036,7 @@ mod tests {
         let model = track::Model {
             id: "550e8400-e29b-41d4-a716-446655440001".to_string(),
             file_path: "/music/unknown.mp3".to_string(),
+            native_path: crate::local::native_path::encode_exact_display_text("/music/unknown.mp3"),
             title: "Unknown".to_string(),
             artist_name: "Unknown Artist".to_string(),
             album_artist_name: None,
@@ -17704,6 +18079,9 @@ mod tests {
             let model = track::Model {
                 id: format!("corrupt-rating-{corrupt}"),
                 file_path: format!("/music/corrupt-{corrupt}.mp3"),
+                native_path: crate::local::native_path::encode_exact_display_text(&format!(
+                    "/music/corrupt-{corrupt}.mp3"
+                )),
                 title: "Corrupt rating".to_string(),
                 artist_name: "Artist".to_string(),
                 album_artist_name: None,
@@ -17738,6 +18116,7 @@ mod tests {
         let model = track::Model {
             id: "not-a-valid-uuid".to_string(),
             file_path: "/music/song.mp3".to_string(),
+            native_path: crate::local::native_path::encode_exact_display_text("/music/song.mp3"),
             title: "Song".to_string(),
             artist_name: "Artist".to_string(),
             album_artist_name: None,
@@ -17781,6 +18160,7 @@ mod tests {
         let model = track::Model {
             id: "550e8400-e29b-41d4-a716-446655440002".to_string(),
             file_path: "/music/song.mp3".to_string(),
+            native_path: crate::local::native_path::encode_exact_display_text("/music/song.mp3"),
             title: "Song".to_string(),
             artist_name: "Artist".to_string(),
             album_artist_name: None,
@@ -17814,6 +18194,7 @@ mod tests {
         let model = track::Model {
             id: "legacy-negative-play-count".to_string(),
             file_path: "/music/legacy.flac".to_string(),
+            native_path: crate::local::native_path::encode_exact_display_text("/music/legacy.flac"),
             title: "Legacy".to_string(),
             artist_name: "Artist".to_string(),
             album_artist_name: None,
@@ -18991,9 +19372,9 @@ mod tests {
             tracks = driver => tracks,
         };
         drop(event_tx);
-        assert!(tracks.iter().any(|track| {
-            track.file_path.as_deref() == Some(audio_path.to_string_lossy().as_ref())
-        }));
+        assert!(tracks
+            .iter()
+            .any(|track| { track.file_path.as_deref() == Some(audio_path.as_path()) }));
     }
 
     /// On a case-insensitive filesystem (the macOS default) the old spelling
@@ -19084,6 +19465,9 @@ mod tests {
         let track = track::Model {
             id: "away".to_string(),
             file_path: "/music/away/song.flac".to_string(),
+            native_path: crate::local::native_path::encode_exact_display_text(
+                "/music/away/song.flac",
+            ),
             title: "Away".to_string(),
             artist_name: "Artist".to_string(),
             album_artist_name: None,

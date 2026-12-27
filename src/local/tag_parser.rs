@@ -55,7 +55,10 @@ pub fn probe_by_extension<R: Read + Seek>(
 /// Parsed metadata from a single audio file.
 #[derive(Debug, Clone)]
 pub struct ParsedTrack {
-    pub file_path: String,
+    /// The exact native path the file was parsed from. It is never rendered
+    /// lossily here: the library derives both its exact key and its display
+    /// text from it (see [`crate::local::native_path`]).
+    pub file_path: std::path::PathBuf,
     pub title: String,
     /// Whether `title` came from an explicit audio tag. When false, `title` is
     /// only the parser's filename/display fallback and is not authoritative
@@ -188,7 +191,7 @@ pub fn parse_audio_file_from_file(mut file: File, path: &Path) -> Result<ParsedT
     let file_size_bytes = Some(metadata.len());
 
     Ok(ParsedTrack {
-        file_path: path.to_string_lossy().to_string(),
+        file_path: path.to_path_buf(),
         title,
         title_from_tag,
         artist_name,
@@ -261,7 +264,7 @@ mod tests {
 
         let parsed = parse_audio_file_from_file(file, &path).expect("parse supplied handle");
 
-        assert_eq!(parsed.file_path, path.to_string_lossy());
+        assert_eq!(parsed.file_path, path);
         assert_eq!(parsed.format, "WAV");
         assert_eq!(parsed.file_size_bytes, Some(45));
         assert_eq!(parsed.title, path.file_stem().unwrap().to_string_lossy());

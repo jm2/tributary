@@ -4706,7 +4706,7 @@ mod tests {
             composer: None,
             genre: Some("Remote genre".to_string()),
             year: Some(2026),
-            file_path: Some("/private/must-not-cross.flac".to_string()),
+            file_path: Some("/private/must-not-cross.flac".into()),
             stream_url: Some(
                 url::Url::parse("https://secret.invalid/audio?token=private")
                     .expect("fixture stream URL"),
