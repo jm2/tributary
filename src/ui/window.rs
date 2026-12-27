@@ -2781,9 +2781,7 @@ pub(crate) fn build_window(
             buffering_tracker.invalidate();
             header_bar::show_play_button_state(&play_button, false);
             title_label.set_label(&rust_i18n::t!("app.not_playing"));
-            title_label.set_tooltip_text(Option::<&str>::None);
             artist_label.set_label("");
-            artist_label.set_tooltip_text(Option::<&str>::None);
             super::album_art::invalidate();
             album_art.set_icon_name(Some("audio-x-generic-symbolic"));
             playback_progress.clear();
