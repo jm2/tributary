@@ -95,3 +95,15 @@ searchentry {
 .player-bar > .toolbar {
     padding: 0;
 }
+
+/* The playing row in the track list (see src/ui/playing_row.rs): its marker
+ * and text take the accent colour, and its text is bold. */
+.playing-marker,
+label.playing-row,
+menubutton.playing-row > button {
+    color: @accent_color;
+}
+label.playing-row,
+menubutton.playing-row > button {
+    font-weight: bold;
+}

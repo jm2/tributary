@@ -1919,6 +1919,11 @@ pub(crate) fn build_window(
         Rc::new(RefCell::new(HashMap::new()));
     let active_source_key: Rc<RefCell<String>> = Rc::new(RefCell::new("local".to_string()));
     let source_navigation = Rc::new(RefCell::new(SourceNavigation::new("local")));
+    let playing_row = super::playing_row::PlayingRow::new(
+        playback_session.clone(),
+        &sort_model,
+        active_source_key.clone(),
+    );
     let near_me_consent_request: Rc<RefCell<Option<SourceRequest>>> = Rc::new(RefCell::new(None));
 
     // ── Browser (starts empty, updated by FullSync) ──────────────────
@@ -2777,8 +2782,10 @@ pub(crate) fn build_window(
         let playback_progress = playback_progress.clone();
         let media_ctrl = media_ctrl.clone();
         let buffering_tracker = buffering_tracker.clone();
+        let playing_row = playing_row.clone();
         Rc::new(move || {
             buffering_tracker.invalidate();
+            playing_row.clear();
             header_bar::show_play_button_state(&play_button, false);
             title_label.set_label(&rust_i18n::t!("app.not_playing"));
             title_label.set_tooltip_text(Option::<&str>::None);
@@ -2825,6 +2832,7 @@ pub(crate) fn build_window(
             let shuffle = hb.shuffle_button.clone();
             let ctrl_for_ctx = media_ctrl.clone();
             let column_view_for_keys = column_view.clone();
+            let playing_row = playing_row.clone();
             let clear_playback_ui = clear_playback_ui.clone();
             let playback_rt = rt_handle.clone();
             let playback_config = app_config.clone();
@@ -2854,6 +2862,7 @@ pub(crate) fn build_window(
                         app_config: playback_config.clone(),
                         rt_handle: playback_rt.clone(),
                         column_view: column_view_for_keys.clone(),
+                        playing_row: playing_row.clone(),
                         source_registry: playback_source_registry.clone(),
                         lastfm_playback: playback_lastfm.clone(),
                         lastfm_policy: playback_lastfm_policy.clone(),
@@ -2959,6 +2968,7 @@ pub(crate) fn build_window(
         let playback_session = playback_session.clone();
         let shuffle = hb.shuffle_button.clone();
         let column_view_c = column_view.clone();
+        let playing_row = playing_row.clone();
         let playback_rt = rt_handle.clone();
         let playback_config = app_config.clone();
         let playback_source_registry = source_registry.clone();
@@ -2985,6 +2995,7 @@ pub(crate) fn build_window(
                     app_config: playback_config.clone(),
                     rt_handle: playback_rt.clone(),
                     column_view: column_view_c.clone(),
+                    playing_row: playing_row.clone(),
                     source_registry: playback_source_registry.clone(),
                     lastfm_playback: playback_lastfm.clone(),
                     lastfm_policy: playback_lastfm_policy.clone(),
@@ -3148,6 +3159,7 @@ pub(crate) fn build_window(
         let active_source_key = active_source_key.clone();
         let playback_session = playback_session.clone();
         let cv = column_view.clone();
+        let playing_row = playing_row.clone();
         let playback_rt = rt_handle.clone();
         let playback_config = app_config.clone();
         let playback_source_registry = source_registry.clone();
@@ -3175,6 +3187,7 @@ pub(crate) fn build_window(
                     app_config: playback_config.clone(),
                     rt_handle: playback_rt.clone(),
                     column_view: cv.clone(),
+                    playing_row: playing_row.clone(),
                     source_registry: playback_source_registry.clone(),
                     lastfm_playback: playback_lastfm.clone(),
                     lastfm_policy: playback_lastfm_policy.clone(),
@@ -3198,6 +3211,7 @@ pub(crate) fn build_window(
         let repeat_mode = hb.repeat_mode.clone();
         let shuffle = hb.shuffle_button.clone();
         let cv = column_view.clone();
+        let playing_row = playing_row.clone();
         let playback_rt = rt_handle.clone();
         let playback_config = app_config.clone();
         let playback_source_registry = source_registry.clone();
@@ -3224,6 +3238,7 @@ pub(crate) fn build_window(
                     app_config: playback_config.clone(),
                     rt_handle: playback_rt.clone(),
                     column_view: cv.clone(),
+                    playing_row: playing_row.clone(),
                     source_registry: playback_source_registry.clone(),
                     lastfm_playback: playback_lastfm.clone(),
                     lastfm_policy: playback_lastfm_policy.clone(),
@@ -3249,6 +3264,7 @@ pub(crate) fn build_window(
         let repeat_mode = hb.repeat_mode.clone();
         let shuffle = hb.shuffle_button.clone();
         let cv = column_view.clone();
+        let playing_row = playing_row.clone();
         let playback_rt = rt_handle.clone();
         let playback_config = app_config.clone();
         let playback_source_registry = source_registry.clone();
@@ -3275,6 +3291,7 @@ pub(crate) fn build_window(
                     app_config: playback_config.clone(),
                     rt_handle: playback_rt.clone(),
                     column_view: cv.clone(),
+                    playing_row: playing_row.clone(),
                     source_registry: playback_source_registry.clone(),
                     lastfm_playback: playback_lastfm.clone(),
                     lastfm_policy: playback_lastfm_policy.clone(),
@@ -3315,6 +3332,7 @@ pub(crate) fn build_window(
             app_config: app_config.clone(),
             rt_handle: rt_handle.clone(),
             column_view: column_view.clone(),
+            playing_row: playing_row.clone(),
             source_registry: playback_source_registry.clone(),
             lastfm_playback: playback_lastfm.clone(),
             lastfm_policy: lastfm_policy.clone(),
@@ -3402,6 +3420,7 @@ pub(crate) fn build_window(
                                 header_bar::show_play_button_state(&play_btn, false);
                             }
                         }
+                        ctx.playing_row.show_state(state);
 
                         if let Some(ref mut ctrl) = *media_ctrl.borrow_mut() {
                             match state {
@@ -3555,6 +3574,9 @@ pub(crate) fn build_window(
                         // if we were buffering).
                         buffering_tracker.invalidate();
                         header_bar::show_play_button_state(&play_btn, false);
+                        // The failed item no longer plays; a skip to the
+                        // next one marks that one instead.
+                        ctx.playing_row.show_state(PlayerState::Stopped);
                         if let Some(ref mut ctrl) = *media_ctrl.borrow_mut() {
                             ctrl.update_playback(false);
                         }
@@ -3634,6 +3656,7 @@ pub(crate) fn build_window(
         let active_source_key = active_source_key.clone();
         let playback_session = playback_session.clone();
         let cv = column_view.clone();
+        let playing_row = playing_row.clone();
         let playback_rt = rt_handle.clone();
         let playback_config = app_config.clone();
         let playback_source_registry = source_registry.clone();
@@ -3692,6 +3715,7 @@ pub(crate) fn build_window(
             let active_source_key = active_source_key.clone();
             let playback_session = playback_session.clone();
             let cv = cv.clone();
+            let playing_row = playing_row.clone();
             let playback_rt = playback_rt.clone();
             let playback_config = playback_config.clone();
             let playback_source_registry = playback_source_registry.clone();
@@ -3718,6 +3742,7 @@ pub(crate) fn build_window(
                             app_config: playback_config,
                             rt_handle: playback_rt,
                             column_view: cv,
+                            playing_row,
                             source_registry: playback_source_registry,
                             lastfm_playback: playback_lastfm,
                             lastfm_policy: playback_lastfm_policy,

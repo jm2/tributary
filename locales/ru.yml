@@ -93,6 +93,11 @@ columns:
   country: "Страна"
   state_province: "Регион"
 
+# ── Tracklist rows ─────────────────────────────────────────────────
+tracklist:
+  playing: "Воспроизводится"
+  paused: "Приостановлено"
+
 # ── Track ratings ─────────────────────────────────────────────
 ratings:
   unrated: "Без оценки"

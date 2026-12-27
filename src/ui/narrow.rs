@@ -998,7 +998,8 @@ pub mod widget_tests {
     /// In a window, the layout follows its width: the narrowest shows
     /// two-line rows, and the full layout's dividers come back.
     pub fn a_narrow_window_shows_two_line_rows() {
-        let parts = fixture(&[track(1, "Ada", "First", "Jazz")]);
+        let song = track(1, "Ada", "First", "Jazz");
+        let parts = fixture(std::slice::from_ref(&song));
         let reflow = &parts.layout.reflow;
         let root = parts.layout.root();
         let wide = gtk::Window::builder()
@@ -1026,6 +1027,19 @@ pub mod widget_tests {
             || has_label(parts.column_view.upcast_ref(), "Ada · First"),
             "a row shows its artist and album under the title",
         );
+        // The two-line row marks the playing track as the wide one does.
+        song.set_now_playing(crate::ui::objects::NowPlaying::Playing);
+        settle(
+            || {
+                has_image(
+                    parts.column_view.upcast_ref(),
+                    "media-playback-start-symbolic",
+                ) && find_label(parts.column_view.upcast_ref(), "Song")
+                    .is_some_and(|title| title.has_css_class("playing-row"))
+            },
+            "the playing row is marked",
+        );
+        song.set_now_playing(crate::ui::objects::NowPlaying::Idle);
         assert!(
             root.measure(gtk::Orientation::Vertical, -1).0
                 >= root
@@ -1105,10 +1119,26 @@ pub mod widget_tests {
     }
 
     fn has_label(widget: &gtk::Widget, text: &str) -> bool {
+        find_label(widget, text).is_some()
+    }
+
+    fn find_label(widget: &gtk::Widget, text: &str) -> Option<gtk::Label> {
         widget
             .downcast_ref::<gtk::Label>()
-            .is_some_and(|label| label.text() == text)
-            || children(widget).iter().any(|child| has_label(child, text))
+            .filter(|label| label.text() == text)
+            .cloned()
+            .or_else(|| {
+                children(widget)
+                    .iter()
+                    .find_map(|child| find_label(child, text))
+            })
+    }
+
+    fn has_image(widget: &gtk::Widget, icon: &str) -> bool {
+        widget
+            .downcast_ref::<gtk::Image>()
+            .is_some_and(|image| image.icon_name().as_deref() == Some(icon))
+            || children(widget).iter().any(|child| has_image(child, icon))
     }
 
     fn title_column(view: &gtk::ColumnView) -> gtk::ColumnViewColumn {

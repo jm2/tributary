@@ -125,6 +125,7 @@ fn two_line_factory(
             ],
         );
         item.set_child(Some(&lines.root));
+        crate::ui::playing_row::style_playing_cell(item, &lines.title);
     });
     factory.connect_bind(|_, item| {
         let item = item.downcast_ref::<gtk::ListItem>().expect("ListItem");

@@ -52,6 +52,7 @@ Tributary provides a unified interface for managing and streaming music from mul
 | MusicBrainz auto-fill lookup | ✅ |
 | Keyboard shortcut: `Ctrl+F` / `Cmd+F` to search | ✅ |
 | Jump to the playing track (`Ctrl+J` / `Cmd+J`, or click the title) | ✅ |
+| Playing track marked in the track list (play/pause icon, accent text) | ✅ |
 | XDG music directory support (non-English locales) | ✅ |
 | Network connection guard (prevents duplicate auth) | ✅ |
 | i18n/l10n framework (13 languages, auto locale detection) | ✅ |
@@ -881,7 +882,8 @@ volume. Packaged Windows and macOS builds follow changes to the system default a
 - **Volume** — drag the volume slider (cubic perceptual curve)
 - **Jump to the playing track** — click the song's title in the header bar, press `Ctrl+J` /
   `Cmd+J`, or choose **Jump to Playing Track** in the main menu to scroll the track list back to
-  the playing song and select it
+  the playing song and select it. The playing song's row is marked with a play icon (a pause icon
+  while paused) and accent-coloured bold text, and screen readers announce it as playing or paused
 
 A local track with a known duration counts as played once half of it has been heard (capped at
 four minutes); tracks with no known duration use a more conservative rule described in the

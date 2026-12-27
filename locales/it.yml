@@ -91,6 +91,11 @@ columns:
   country: "Paese"
   state_province: "Regione"
 
+# ── Tracklist rows ─────────────────────────────────────────────────
+tracklist:
+  playing: "In riproduzione"
+  paused: "In pausa"
+
 # ── Track ratings ─────────────────────────────────────────────
 ratings:
   unrated: "Senza valutazione"

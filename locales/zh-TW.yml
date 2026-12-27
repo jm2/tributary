@@ -91,6 +91,11 @@ columns:
   country: "國家"
   state_province: "縣市"
 
+# ── Tracklist rows ─────────────────────────────────────────────────
+tracklist:
+  playing: "正在播放"
+  paused: "已暫停"
+
 # ── Track ratings ─────────────────────────────────────────────
 ratings:
   unrated: "未評分"

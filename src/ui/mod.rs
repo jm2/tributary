@@ -25,6 +25,7 @@ pub mod output_dialogs;
 pub mod output_switch;
 pub mod persistence;
 pub mod playback;
+pub mod playing_row;
 pub mod playlist_actions;
 pub mod playlist_editor;
 pub mod playlist_projection;
