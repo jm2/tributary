@@ -91,6 +91,11 @@ columns:
   country: "Land"
   state_province: "Provincie"
 
+# ── Tracklist rows ─────────────────────────────────────────────────
+tracklist:
+  playing: "Wordt afgespeeld"
+  paused: "Gepauzeerd"
+
 # ── Track ratings ─────────────────────────────────────────────
 ratings:
   unrated: "Niet beoordeeld"

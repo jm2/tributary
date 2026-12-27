@@ -1677,8 +1677,9 @@ fn privacy_group(
 
 /// The `ColumnView`'s columns that carry a stable ID, with their positions.
 ///
-/// The sentinel column that absorbs GTK4's rightmost-column auto-expansion
-/// has no ID and is never yielded.
+/// The playing-row marker that leads the columns and the sentinel column that
+/// absorbs GTK4's rightmost-column auto-expansion have no ID and are never
+/// yielded.
 fn identified_columns(
     column_view: &gtk::ColumnView,
 ) -> impl Iterator<Item = (u32, gtk::ColumnViewColumn, gtk::glib::GString)> {
@@ -1702,9 +1703,15 @@ pub fn apply_column_visibility(column_view: &gtk::ColumnView, visible: &[String]
 /// Apply persisted column order to the `ColumnView`.
 ///
 /// Iterates the saved order and moves each column to its target position
-/// using `insert_column` (which also removes from the old position).
+/// using `insert_column` (which also removes from the old position). The
+/// positions count from the first identified column, so the playing-row
+/// marker ahead of it stays first.
 pub fn apply_column_order(column_view: &gtk::ColumnView, order: &[String]) {
+    let leading = identified_columns(column_view)
+        .next()
+        .map_or(0, |(position, _, _)| position as usize);
     for (target_pos, wanted) in order.iter().enumerate() {
+        let target_pos = leading + target_pos;
         let found = identified_columns(column_view).find(|(_, _, id)| id.as_str() == wanted);
         if let Some((current_pos, column, _)) = found {
             if current_pos as usize != target_pos {
@@ -3040,8 +3047,8 @@ pub mod widget_tests {
         let n_columns = built.columns().n_items() as usize;
         assert_eq!(
             n_columns,
-            ALL_COLUMNS.len() + 1,
-            "only the sentinel column lacks a stable ID"
+            ALL_COLUMNS.len() + 2,
+            "only the playing-row marker and the sentinel column lack a stable ID"
         );
 
         let column_view = german_tracklist();
@@ -3062,13 +3069,16 @@ pub mod widget_tests {
         order.reverse();
         apply_column_order(&column_view, &order);
         assert_eq!(read_column_order(&column_view), order);
-        assert_eq!(
+        let unidentified = |position: usize| {
             column_view
                 .columns()
-                .item(ALL_COLUMNS.len() as u32)
+                .item(position as u32)
                 .and_downcast::<gtk::ColumnViewColumn>()
-                .and_then(|column| column.id()),
-            None,
+                .is_some_and(|column| column.id().is_none())
+        };
+        assert!(unidentified(0), "the playing-row marker stays first");
+        assert!(
+            unidentified(ALL_COLUMNS.len() + 1),
             "the sentinel column stays last"
         );
     }

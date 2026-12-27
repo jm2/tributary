@@ -91,6 +91,11 @@ columns:
   country: "国"
   state_province: "都道府県"
 
+# ── Tracklist rows ─────────────────────────────────────────────────
+tracklist:
+  playing: "再生中"
+  paused: "一時停止中"
+
 # ── Track ratings ─────────────────────────────────────────────
 ratings:
   unrated: "未評価"

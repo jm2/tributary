@@ -441,6 +441,11 @@ pub(super) fn build_tracklist(
         .vexpand(true)
         .build();
 
+    // The playing row's marker leads every row, and its state is described
+    // to assistive technology on the row itself (#434).
+    super::playing_row::add_marker_column(&column_view);
+    super::playing_row::describe_playing_row(&column_view);
+
     // ── Define columns (stable ID, display getter + sort key) ───────
     // Each ID is one of `preferences::ALL_COLUMNS`; the title is derived
     // from it for the current locale.
@@ -789,6 +794,7 @@ fn add_sorted_column<F, S>(
             .single_line_mode(true)
             .build();
         list_item.set_child(Some(&label));
+        super::playing_row::style_playing_cell(list_item, &label);
     });
 
     factory.connect_bind(move |_, list_item| {
@@ -908,6 +914,7 @@ fn add_rating_column(column_view: &gtk::ColumnView, library_commands: LibraryCom
             .build();
         button.set_sensitive(false);
         list_item.set_child(Some(&button));
+        super::playing_row::style_playing_cell(list_item, &button);
 
         let apply_item = list_item.downgrade();
         let apply_spin = spin.downgrade();
@@ -1785,6 +1792,10 @@ pub mod widget_tests {
         }
         let mut spans = Vec::new();
         walk(column_view.upcast_ref(), column_view, &mut spans);
+        // The untitled playing-row marker leads; the rest are the shown
+        // columns'.
+        let (marker_left, _) = spans.remove(0);
+        assert_eq!(marker_left, 0, "the playing-row marker leads: {spans:?}");
         // The zero-width sentinel's header still draws at its minimum
         // size, just past the last column.
         let right_edge = column_view.width();

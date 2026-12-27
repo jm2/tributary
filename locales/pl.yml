@@ -93,6 +93,11 @@ columns:
   country: "Kraj"
   state_province: "Województwo"
 
+# ── Tracklist rows ─────────────────────────────────────────────────
+tracklist:
+  playing: "Odtwarzanie"
+  paused: "Wstrzymano"
+
 # ── Track ratings ─────────────────────────────────────────────
 ratings:
   unrated: "Brak oceny"

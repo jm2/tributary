@@ -4,6 +4,7 @@ use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use gtk::glib;
+use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 
 use crate::architecture::models::TrackRating;
@@ -27,6 +28,21 @@ pub enum PlaylistRowUnavailableReason {
     UnsupportedSource,
     InvalidCatalogue,
     TrackMissing,
+}
+
+/// Whether a row is the one playing, as the track list marks it.
+///
+/// Presentation state only: the playing-row marker sets it on the one row
+/// that shows the queue's current item, and the cells showing that row follow
+/// it through the `now-playing` property.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, glib::Enum)]
+#[enum_type(name = "TributaryNowPlaying")]
+pub enum NowPlaying {
+    /// Not the playing row, or playback is stopped.
+    #[default]
+    Idle,
+    Playing,
+    Paused,
 }
 
 /// Transient authority state attached to one rendered regular-playlist row.
@@ -153,8 +169,13 @@ impl PlaylistOccurrenceBinding {
 mod imp {
     use super::*;
 
-    #[derive(Debug, Default)]
+    #[derive(Debug, Default, glib::Properties)]
+    #[properties(wrapper_type = super::TrackObject)]
     pub struct TrackObject {
+        /// Whether this row is the one playing. Only the playing-row marker
+        /// sets it; it is never copied or persisted.
+        #[property(get, set = Self::set_now_playing, explicit_notify, builder(NowPlaying::Idle))]
+        pub(super) now_playing: Cell<NowPlaying>,
         /// Exact owner of this row's media identity. UI-only legacy rows may
         /// omit it; architecture-backed rows must set it explicitly.
         pub source_id: Cell<Option<SourceId>>,
@@ -206,7 +227,17 @@ mod imp {
         type Type = super::TrackObject;
     }
 
+    #[glib::derived_properties]
     impl ObjectImpl for TrackObject {}
+
+    impl TrackObject {
+        /// Notify only on a change, so a repeated state repaints nothing.
+        fn set_now_playing(&self, state: NowPlaying) {
+            if self.now_playing.replace(state) != state {
+                self.obj().notify_now_playing();
+            }
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -437,6 +468,9 @@ impl TrackObject {
         // Exhaustive on purpose: a new field fails to compile here until it
         // is copied too.
         let imp::TrackObject {
+            // Not copied: the playing-row marker owns it, and marks a copy
+            // that replaces the playing row once the list reports the change.
+            now_playing: _,
             source_id,
             playlist_occurrence,
             track_id,

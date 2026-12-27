@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Playing track in the list** — The track list marks the row that is playing with a play icon, or
+  a pause icon while paused, and shows its text in bold in the accent colour. The mark follows the
+  song through sorting, searching and track changes, appears in narrow windows and for radio
+  stations, and screen readers announce the row as playing or paused. (#434)
+
 ### Fixed
 
 - **Now playing in wide windows** — The title, artist and album in the header bar now use all the

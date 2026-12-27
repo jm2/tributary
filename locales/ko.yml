@@ -91,6 +91,11 @@ columns:
   country: "국가"
   state_province: "시/도"
 
+# ── Tracklist rows ─────────────────────────────────────────────────
+tracklist:
+  playing: "재생 중"
+  paused: "일시 정지됨"
+
 # ── Track ratings ─────────────────────────────────────────────
 ratings:
   unrated: "평점 없음"
