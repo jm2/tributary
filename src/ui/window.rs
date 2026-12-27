@@ -2079,18 +2079,17 @@ pub(crate) fn build_window(
     let shutdown_lastfm_application_owner = lastfm_application_shutdown.clone();
     let shutdown_lastfm_playback_owner = lastfm_playback_owner.clone();
     let shutdown_started = Rc::new(Cell::new(false));
-    let shutdown_started_for_close = shutdown_started.clone();
+    let shutdown_started_for_quit = shutdown_started.clone();
     let shutdown_complete = Rc::new(Cell::new(false));
-    let shutdown_config_saves = config_saves.clone();
-    let shutdown_dividers = narrow_layout.wide_dividers();
-    window.connect_close_request(move |w| {
-        save_window_geometry(w, shutdown_dividers.get());
-        shutdown_config_saves.flush();
-        if shutdown_complete.get() {
-            return glib::Propagation::Proceed;
-        }
-
-        if !shutdown_started_for_close.replace(true) {
+    let shutdown_complete_for_quit = shutdown_complete.clone();
+    // The quit path: everything that must happen once, before the window may
+    // disappear for good. It runs at most once; the drain closes the window
+    // again when it is done, and that second close request proceeds.
+    let begin_shutdown: Rc<dyn Fn(&adw::ApplicationWindow)> = Rc::new(
+        move |w: &adw::ApplicationWindow| {
+            if shutdown_started_for_quit.replace(true) {
+                return;
+            }
             super::rhythmbox_migration::cancel_pending();
             // Close product activation and database ingress synchronously.
             // The unique join side is awaited below without blocking GTK;
@@ -2121,7 +2120,7 @@ pub(crate) fn build_window(
             w.set_sensitive(false);
             super::open_files::invalidate_admission();
             let window = w.clone();
-            let shutdown_complete = shutdown_complete.clone();
+            let shutdown_complete = shutdown_complete_for_quit.clone();
             let server_playlist_barrier = shutdown_server_playlist_barrier.clone();
             let shutdown_lastfm_playback_owner = shutdown_lastfm_playback_owner.clone();
             let shutdown_playback = shutdown_playback.clone();
@@ -2196,8 +2195,17 @@ pub(crate) fn build_window(
                 shutdown_complete.set(true);
                 window.close();
             });
+        },
+    );
+    let shutdown_config_saves = config_saves.clone();
+    let shutdown_dividers = narrow_layout.wide_dividers();
+    window.connect_close_request(move |w| {
+        save_window_geometry(w, shutdown_dividers.get());
+        shutdown_config_saves.flush();
+        if shutdown_complete.get() {
+            return glib::Propagation::Proceed;
         }
-
+        begin_shutdown(w);
         glib::Propagation::Stop
     });
 
