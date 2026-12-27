@@ -1,14 +1,15 @@
-//! Process-isolated integration support for protected GStreamer playback.
+//! Shared GStreamer test support: the playbin test lock and process-isolated
+//! protected playback.
 //!
 //! Native GStreamer plugins and GLib's default main context are process-global.
-//! Running this proof in a dedicated, bounded test process prevents parallel
-//! unit tests from contending for that state and contains a broken plugin that
-//! hangs during discovery, preroll, or teardown.
+//! Running the protected-playback proof in a dedicated, bounded test process
+//! prevents parallel unit tests from contending for that state and contains a
+//! broken plugin that hangs during discovery, preroll, or teardown.
 
 use std::collections::BTreeMap;
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use axum::body::Body;
@@ -27,6 +28,32 @@ use super::{
     PROTECTED_LOOPBACK_TIMEOUT_SECONDS,
 };
 use crate::architecture::ResolvedHttpRequest;
+
+/// Serialize an in-process test that runs a `playbin`/`playbin3` pipeline
+/// or a real [`Player`] against every other such test (jm2/tributary#427).
+///
+/// Windows CI stalled `playbin3` in READY→PLAYING (with `playsink` stuck in
+/// READY→PAUSED, before decodebin3 exposed a stream) only when the whole bin
+/// suite ran, never when the equalizer module ran alone. That points at a
+/// playbin3/decodebin3 race between concurrent pipelines in one process, so
+/// these tests take turns instead of running in parallel. Tests that only
+/// construct elements, or run pipelines without playbin, stay parallel.
+///
+/// Hold the guard for the whole test body: `let _playbin = playbin_test_lock();`.
+///
+/// - **Not re-entrant.** This is a plain [`std::sync::Mutex`]; taking it twice
+///   on one thread deadlocks. Only `#[test]` bodies (and the protected-stream
+///   child's entry point, which is its process's only test) take it; helpers
+///   they call never do.
+/// - **Poisoning is ignored.** The mutex guards no data, so a test that panics
+///   while holding it leaves nothing inconsistent. Recovering the guard keeps
+///   one failed playbin test from failing every later one with `PoisonError`.
+pub fn playbin_test_lock() -> MutexGuard<'static, ()> {
+    static PLAYBIN_TEST_LOCK: Mutex<()> = Mutex::new(());
+    PLAYBIN_TEST_LOCK
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+}
 
 const CHILD_MARKER: &str = "TRIBUTARY_PROTECTED_GSTREAMER_CHILD";
 const CHILD_MARKER_VALUE: &str = "tributary-protected-gstreamer-child-v1";
@@ -88,6 +115,9 @@ where
     F: FnOnce(&Url) -> Vec<ProtectedStreamCase>,
 {
     if std::env::var(CHILD_MARKER).as_deref() == Ok(CHILD_MARKER_VALUE) {
+        // The child is its process's only test, so this never waits; it keeps
+        // every real `Player` under the lock. The parent runs no pipeline.
+        let _playbin = playbin_test_lock();
         run_child(build_cases);
         let sentinel = std::env::var_os(CHILD_SENTINEL).expect("child sentinel path");
         std::fs::write(sentinel, b"protected-gstreamer-ok").expect("write child sentinel");

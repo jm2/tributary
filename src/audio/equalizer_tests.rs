@@ -6,6 +6,7 @@ use gstreamer as gst;
 use gtk::glib;
 
 use super::*;
+use crate::audio::test_support::playbin_test_lock;
 use crate::ui::preferences::AppConfig;
 
 /// RMS level in dBFS of a sine with amplitude 0.25, the tone most tests use.
@@ -573,6 +574,7 @@ fn the_installed_bin_follows_rate_and_channel_changes_between_loads() {
     if !plugins_available() {
         return;
     }
+    let _playbin = playbin_test_lock();
     let dir = tempfile::tempdir().unwrap();
     let (playbin, equalizer) = level_playbin();
     equalizer.apply(&EqualizerSettings {
@@ -658,6 +660,7 @@ fn an_error_inside_the_equalizer_drops_it_and_playback_continues() {
     if !plugins_available() {
         return;
     }
+    let _playbin = playbin_test_lock();
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("tone.wav");
     write_tone_file(&file, 44_100, 2);
