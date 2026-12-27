@@ -41,6 +41,7 @@ sidebar:
   top_clicked: "人気の局"
   top_voted: "高評価の局"
   stations_near_me: "近くの局"
+  my_stations: "マイステーション"
   playlists: "プレイリスト"
   devices: "デバイス"
   usb_device: "USBデバイス"
@@ -52,6 +53,26 @@ sidebar:
   rename: "名前を変更"
   delete: "削除"
   edit_smart_playlist: "スマートプレイリストを編集…"
+
+# ── My Stations (saved internet radio) ────────────────────────────
+radio_stations:
+  add_menu: "局を追加…"
+  add_heading: "局を追加"
+  edit_heading: "局を編集"
+  edit_menu: "局を編集…"
+  remove_menu: "マイステーションから削除"
+  dialog_body: "ストリームのアドレス、または局のプレイリスト（.pls、.m3u、.m3u8、.xspf、.asx）のアドレスを入力してください。"
+  name_placeholder: "局名"
+  url_placeholder: "ストリームまたはプレイリストのアドレス"
+  name_invalid: "%{count} 文字以内の名前を入力してください。"
+  url_invalid: "ユーザー名、パスワード、#フラグメントを含まない http:// または https:// のアドレスを入力してください。"
+  remove_heading: "局を削除しますか？"
+  remove_body: "「%{name}」をマイステーションから削除します。後で再度追加できます。"
+  remove_many_heading: "選択した局を削除しますか？"
+  remove_many_body: "選択した局をマイステーションから削除します。後で再度追加できます。"
+  empty: "保存済みの局はまだありません。マイステーションの横の + ボタンで追加できます。"
+  save_failed: "局を保存できませんでした。Tributary を終了すると変更は失われます。"
+  limit_reached: "マイステーションがいっぱいです。局を削除してから追加してください。"
 
 # ── Browser ────────────────────────────────────────────────────────
 browser:

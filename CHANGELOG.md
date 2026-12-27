@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   you turn it on. On Linux it needs a desktop that shows tray icons, such as KDE Plasma, Cinnamon or
   Xfce, or GNOME with the AppIndicator extension. The desktop's media controls can now also bring
   the window to the front and quit Tributary. (#436)
+- **My Stations** — You can now save your own internet radio stations under Internet Radio in the
+  sidebar. Click + beside My Stations and enter a name and an address. The address can be the
+  stream or a station playlist (`.pls`, `.m3u`, `.m3u8`, `.xspf` or `.asx`), which Tributary reads
+  when you play the station to find the stream. Right-click a station to edit or remove it. (#435)
 
 ### Fixed
 

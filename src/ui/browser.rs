@@ -4041,6 +4041,9 @@ mod tests {
                 crate::ui::preferences::widget_tests::preferences_page_fits_its_clamp_in_every_locale();
                 crate::ui::lastfm_settings::widget_tests::render_shows_only_the_offered_actions();
                 crate::ui::confirm_dialog::widget_tests::nothing_is_removed_until_the_destructive_response();
+                crate::ui::radio_stations::widget_tests::adding_a_station_waits_for_a_valid_name_and_url();
+                crate::ui::radio_stations::widget_tests::editing_a_station_keeps_its_identity();
+                crate::ui::radio_stations::widget_tests::removing_stations_waits_for_confirmation();
                 crate::ui::album_art_cell::widget_tests::show_placeholder_keeps_the_missing_art_visible();
                 crate::ui::album_art_cell::widget_tests::revoking_a_cell_revokes_its_outstanding_fetch_token();
                 crate::ui::album_pane_art::widget_tests::album_art_row_publishes_combined_accessible_name();

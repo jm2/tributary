@@ -41,6 +41,7 @@ sidebar:
   top_clicked: "Les plus écoutées"
   top_voted: "Les mieux notées"
   stations_near_me: "Stations à proximité"
+  my_stations: "Mes stations"
   playlists: "Listes de lecture"
   devices: "Appareils"
   usb_device: "Périphérique USB"
@@ -52,6 +53,26 @@ sidebar:
   rename: "Renommer"
   delete: "Supprimer"
   edit_smart_playlist: "Modifier la liste intelligente…"
+
+# ── My Stations (saved internet radio) ────────────────────────────
+radio_stations:
+  add_menu: "Ajouter une station…"
+  add_heading: "Ajouter une station"
+  edit_heading: "Modifier la station"
+  edit_menu: "Modifier la station…"
+  remove_menu: "Retirer de Mes stations"
+  dialog_body: "Saisissez l’adresse d’un flux ou d’une liste de lecture de station (.pls, .m3u, .m3u8, .xspf ou .asx)."
+  name_placeholder: "Nom de la station"
+  url_placeholder: "Adresse du flux ou de la liste"
+  name_invalid: "Saisissez un nom de %{count} caractères au maximum."
+  url_invalid: "Saisissez une adresse http:// ou https:// sans nom d’utilisateur, mot de passe ni #fragment."
+  remove_heading: "Retirer la station ?"
+  remove_body: "« %{name} » sera retirée de Mes stations. Vous pourrez l’ajouter de nouveau plus tard."
+  remove_many_heading: "Retirer les stations ?"
+  remove_many_body: "Les stations sélectionnées seront retirées de Mes stations. Vous pourrez les ajouter de nouveau plus tard."
+  empty: "Aucune station enregistrée pour l’instant. Utilisez le bouton + à côté de Mes stations pour en ajouter une."
+  save_failed: "Impossible d’enregistrer vos stations. Les modifications seront perdues à la fermeture de Tributary."
+  limit_reached: "Mes stations est plein. Retirez une station pour en ajouter une autre."
 
 # ── Browser ────────────────────────────────────────────────────────
 browser:

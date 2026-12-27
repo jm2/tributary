@@ -23,17 +23,25 @@ use super::client::{
     fetch_geolocation, validated_public_stream_url, RadioBrowserClient, RadioClientError,
 };
 use super::geo::{country_centroid, haversine_km, us_state_centroid};
+use super::stations::{CustomStation, CustomStationCatalogue};
 
 const TOP_CLICKED_VIEW_KEY: &str = "top-clicked";
 const TOP_VOTED_VIEW_KEY: &str = "top-voted";
 const NEAR_ME_VIEW_KEY: &str = "near-me";
+const MY_STATIONS_VIEW_KEY: &str = "my-stations";
 
-/// Named Radio-Browser view accepted by this adapter.
+/// The view that publishes the user's saved stations.
+pub fn my_stations_view_origin() -> ViewOrigin {
+    ViewOrigin::radio(MY_STATIONS_VIEW_KEY).expect("the built-in My Stations view key is valid")
+}
+
+/// Named radio view accepted by this adapter.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum RadioView {
     TopClicked,
     TopVoted,
     NearMe,
+    MyStations,
 }
 
 impl RadioView {
@@ -43,6 +51,7 @@ impl RadioView {
             Self::TopClicked => TOP_CLICKED_VIEW_KEY,
             Self::TopVoted => TOP_VOTED_VIEW_KEY,
             Self::NearMe => NEAR_ME_VIEW_KEY,
+            Self::MyStations => MY_STATIONS_VIEW_KEY,
         })
         .expect("built-in Radio-Browser view keys are valid")
     }
@@ -52,21 +61,24 @@ impl RadioView {
             ViewOrigin::Radio(value) if value == TOP_CLICKED_VIEW_KEY => Some(Self::TopClicked),
             ViewOrigin::Radio(value) if value == TOP_VOTED_VIEW_KEY => Some(Self::TopVoted),
             ViewOrigin::Radio(value) if value == NEAR_ME_VIEW_KEY => Some(Self::NearMe),
+            ViewOrigin::Radio(value) if value == MY_STATIONS_VIEW_KEY => Some(Self::MyStations),
             ViewOrigin::Radio(_) | ViewOrigin::Playlist(_) => None,
         }
     }
 }
 
-/// One stateless built-in Radio-Browser session.
+/// One stateless built-in radio session: the Radio-Browser views plus the
+/// user's saved stations.
 pub struct RadioBrowserAdapter {
     client: RadioBrowserClient,
+    stations: Arc<CustomStationCatalogue>,
 }
 
 impl RadioBrowserAdapter {
     /// Construct locally; this performs no DNS lookup or network request.
-    pub fn new() -> BackendResult<Self> {
+    pub fn new(stations: Arc<CustomStationCatalogue>) -> BackendResult<Self> {
         RadioBrowserClient::new()
-            .map(|client| Self { client })
+            .map(|client| Self { client, stations })
             .map_err(|_| {
                 BackendError::Internal(anyhow::anyhow!(
                     "Radio-Browser HTTP client construction failed"
@@ -87,6 +99,8 @@ impl RadioBrowserAdapter {
                 cancellable(cancellation, self.client.fetch_top_vote(None)).await
             }
             RadioView::NearMe => self.fetch_near_me(cancellation).await,
+            // Answered locally in `load_view`; never reaches the network.
+            RadioView::MyStations => Ok(Vec::new()),
         }
     }
 
@@ -167,6 +181,17 @@ impl ManagedSourceAdapter for RadioBrowserAdapter {
             let Some(view) = RadioView::from_origin(&view) else {
                 return ViewLoadResult::Failed(FailureCategory::Backend);
             };
+            if view == RadioView::MyStations {
+                // Saved stations load without any request: playlists are
+                // resolved only when a station plays.
+                if cancellation.is_cancelled() {
+                    return ViewLoadResult::Cancelled;
+                }
+                return match custom_station_view(&self.stations.snapshot()) {
+                    Ok(view) => ViewLoadResult::Loaded(view),
+                    Err(error) => ViewLoadResult::Failed(failure_category(error)),
+                };
+            }
             match self.fetch_view(view, &cancellation).await {
                 Ok(stations) => match accepted_station_view(stations) {
                     Ok(view) => ViewLoadResult::Loaded(view),
@@ -350,6 +375,64 @@ fn station_track(station: &RadioStation, track_id: TrackId) -> Track {
     }
 }
 
+/// Publish saved stations in their saved order. Each URL is revalidated as
+/// a public stream locator; a station that fails is left out rather than
+/// failing the whole view.
+fn custom_station_view(stations: &[CustomStation]) -> Result<AcceptedView, RadioClientError> {
+    let mut seen = HashSet::new();
+    let mut tracks = Vec::with_capacity(stations.len());
+    let mut contributions = Vec::with_capacity(stations.len());
+    for station in stations {
+        let Ok(endpoint) = validated_public_stream_url(&station.url) else {
+            continue;
+        };
+        if !seen.insert(station.id) {
+            continue;
+        }
+        let track_id = station.track_id();
+        tracks.push(custom_station_track(station, track_id.clone()));
+        let contribution = PublicStreamContribution::station_playlist(track_id, endpoint)
+            .map_err(|_| RadioClientError::InvalidResponse)?;
+        contributions.push(contribution);
+    }
+    AcceptedView::public_http(Arc::new(tracks), contributions)
+        .map_err(|_| RadioClientError::InvalidResponse)
+}
+
+fn custom_station_track(station: &CustomStation, track_id: TrackId) -> Track {
+    let compatibility_id = Uuid::new_v5(
+        &SourceId::radio_browser().as_uuid(),
+        track_id.as_str().as_bytes(),
+    );
+    Track {
+        id: compatibility_id,
+        native_track_id: Some(track_id),
+        title: station.name.clone(),
+        artist_name: String::new(),
+        album_artist_name: None,
+        artist_id: None,
+        album_title: String::new(),
+        album_id: None,
+        track_number: None,
+        disc_number: None,
+        duration_secs: None,
+        composer: None,
+        genre: None,
+        year: None,
+        file_path: None,
+        stream_url: None,
+        cover_art_url: None,
+        date_added: None,
+        date_modified: None,
+        bitrate_kbps: None,
+        sample_rate_hz: None,
+        format: None,
+        play_count: None,
+        rating: crate::architecture::models::TrackRating::unsupported(),
+        last_played: None,
+    }
+}
+
 fn nonempty(value: &str) -> Option<String> {
     (!value.is_empty()).then(|| value.to_string())
 }
@@ -443,6 +526,7 @@ mod tests {
             (RadioView::TopClicked, TOP_CLICKED_VIEW_KEY),
             (RadioView::TopVoted, TOP_VOTED_VIEW_KEY),
             (RadioView::NearMe, NEAR_ME_VIEW_KEY),
+            (RadioView::MyStations, MY_STATIONS_VIEW_KEY),
         ] {
             let origin = view.view_origin();
             assert_eq!(origin, ViewOrigin::radio(key).expect("valid test key"));
@@ -711,6 +795,79 @@ mod tests {
                 .expect("request task does not panic"),
             Err(LoadFailure::Cancelled)
         );
+        drop(owner);
+    }
+
+    #[test]
+    fn my_stations_publish_saved_stations_in_order_without_locators_in_rows() {
+        let first = CustomStation::new("First", "https://one.example/live.pls").unwrap();
+        let second = CustomStation::new("Second", "http://two.example:8000/").unwrap();
+        let view = custom_station_view(&[first.clone(), second.clone(), first.clone()])
+            .expect("saved stations publish");
+        let titles: Vec<_> = view.tracks().iter().map(|t| t.title.as_str()).collect();
+        assert_eq!(titles, ["First", "Second"]);
+        let track = &view.tracks()[0];
+        assert_eq!(track.native_track_id.as_ref(), Some(&first.track_id()));
+        assert!(track.file_path.is_none());
+        assert!(track.stream_url.is_none());
+        assert!(track.cover_art_url.is_none());
+        assert_ne!(view.tracks()[0].id, view.tracks()[1].id);
+        assert_eq!(
+            view.tracks()[0].id,
+            custom_station_view(std::slice::from_ref(&first))
+                .unwrap()
+                .tracks()[0]
+                .id,
+            "the compatibility identity is stable"
+        );
+
+        // A station whose saved URL no longer validates is left out.
+        let tampered = CustomStation {
+            url: "file:///etc/passwd".into(),
+            ..second
+        };
+        let view = custom_station_view(&[tampered, first]).expect("valid stations publish");
+        assert_eq!(view.tracks().len(), 1);
+        assert!(custom_station_view(&[]).unwrap().tracks().is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_my_stations_view_loads_from_the_catalogue_without_a_request() {
+        let catalogue = Arc::new(CustomStationCatalogue::default());
+        let adapter = Arc::new(RadioBrowserAdapter::new(Arc::clone(&catalogue)).unwrap());
+        let registry = SourceLifecycleRegistry::<CancellationProbe, ()>::new(
+            tokio::runtime::Handle::current(),
+        );
+        let source_id = SourceId::random();
+        registry
+            .claim_provenance(source_id, SourceProvenance::BuiltIn)
+            .expect("claim built-in probe");
+        registry
+            .adopt_stateless_session(source_id, Box::new(CancellationProbe), ())
+            .expect("adopt stateless probe");
+        let lane = RefreshLane::View(my_stations_view_origin());
+        let owner = registry
+            .begin_refresh(source_id, lane.clone())
+            .expect("begin view refresh");
+
+        catalogue.replace(vec![
+            CustomStation::new("Saved", "https://s.example/").unwrap()
+        ]);
+        let ViewLoadResult::Loaded(view) = Arc::clone(&adapter)
+            .load_view(my_stations_view_origin(), owner.cancellation())
+            .await
+        else {
+            panic!("saved stations load");
+        };
+        assert_eq!(view.tracks()[0].title, "Saved");
+
+        assert!(registry.cancel_refresh(source_id, &lane));
+        assert!(matches!(
+            adapter
+                .load_view(my_stations_view_origin(), owner.cancellation())
+                .await,
+            ViewLoadResult::Cancelled
+        ));
         drop(owner);
     }
 

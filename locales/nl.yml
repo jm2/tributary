@@ -41,6 +41,7 @@ sidebar:
   top_clicked: "Meest beluisterd"
   top_voted: "Hoogst gewaardeerd"
   stations_near_me: "Stations in de buurt"
+  my_stations: "Mijn stations"
   playlists: "Afspeellijsten"
   devices: "Apparaten"
   usb_device: "USB-apparaat"
@@ -52,6 +53,26 @@ sidebar:
   rename: "Hernoemen"
   delete: "Verwijderen"
   edit_smart_playlist: "Slimme afspeellijst bewerken…"
+
+# ── My Stations (saved internet radio) ────────────────────────────
+radio_stations:
+  add_menu: "Station toevoegen…"
+  add_heading: "Station toevoegen"
+  edit_heading: "Station bewerken"
+  edit_menu: "Station bewerken…"
+  remove_menu: "Verwijderen uit Mijn stations"
+  dialog_body: "Voer het adres van een stream in, of van een afspeellijst van het station (.pls, .m3u, .m3u8, .xspf of .asx)."
+  name_placeholder: "Naam van het station"
+  url_placeholder: "Adres van stream of afspeellijst"
+  name_invalid: "Voer een naam in van maximaal %{count} tekens."
+  url_invalid: "Voer een http://- of https://-adres in zonder gebruikersnaam, wachtwoord of #fragment."
+  remove_heading: "Station verwijderen?"
+  remove_body: "‘%{name}’ wordt verwijderd uit Mijn stations. U kunt het station later opnieuw toevoegen."
+  remove_many_heading: "Stations verwijderen?"
+  remove_many_body: "De geselecteerde stations worden verwijderd uit Mijn stations. U kunt ze later opnieuw toevoegen."
+  empty: "Nog geen opgeslagen stations. Gebruik de knop + naast Mijn stations om er een toe te voegen."
+  save_failed: "Uw stations konden niet worden opgeslagen. De wijzigingen gaan verloren wanneer Tributary wordt gesloten."
+  limit_reached: "Mijn stations is vol. Verwijder een station om een ander toe te voegen."
 
 # ── Browser ────────────────────────────────────────────────────────
 browser:

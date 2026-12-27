@@ -41,6 +41,7 @@ sidebar:
   top_clicked: "Más escuchadas"
   top_voted: "Mejor valoradas"
   stations_near_me: "Estaciones cercanas"
+  my_stations: "Mis estaciones"
   playlists: "Listas de reproducción"
   devices: "Dispositivos"
   usb_device: "Dispositivo USB"
@@ -52,6 +53,26 @@ sidebar:
   rename: "Renombrar"
   delete: "Eliminar"
   edit_smart_playlist: "Editar lista inteligente…"
+
+# ── My Stations (saved internet radio) ────────────────────────────
+radio_stations:
+  add_menu: "Añadir estación…"
+  add_heading: "Añadir estación"
+  edit_heading: "Editar estación"
+  edit_menu: "Editar estación…"
+  remove_menu: "Quitar de Mis estaciones"
+  dialog_body: "Introduzca la dirección de una emisión o de una lista de reproducción de la estación (.pls, .m3u, .m3u8, .xspf o .asx)."
+  name_placeholder: "Nombre de la estación"
+  url_placeholder: "Dirección de la emisión o de la lista"
+  name_invalid: "Introduzca un nombre de hasta %{count} caracteres."
+  url_invalid: "Introduzca una dirección http:// o https:// sin nombre de usuario, contraseña ni #fragmento."
+  remove_heading: "¿Quitar la estación?"
+  remove_body: "«%{name}» se quitará de Mis estaciones. Puede volver a añadirla más tarde."
+  remove_many_heading: "¿Quitar las estaciones?"
+  remove_many_body: "Las estaciones seleccionadas se quitarán de Mis estaciones. Puede volver a añadirlas más tarde."
+  empty: "Aún no hay estaciones guardadas. Use el botón + junto a Mis estaciones para añadir una."
+  save_failed: "No se pudieron guardar sus estaciones. Los cambios se perderán al cerrar Tributary."
+  limit_reached: "Mis estaciones está lleno. Quite una estación para añadir otra."
 
 # ── Browser ────────────────────────────────────────────────────────
 browser:

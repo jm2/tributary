@@ -4,7 +4,8 @@
 //! the small subset of modules that benefit from being exercised in
 //! isolation by integration tests and the `tributary-fuzz` harness: the
 //! parsers that read untrusted bytes (DMAP, XSPF, Rhythmbox XML, Last.fm
-//! auth responses, and the cast relay's URL and `Range` handling).
+//! auth responses, internet-radio station playlists, and the cast relay's
+//! URL and `Range` handling).
 //!
 //! It is intentionally minimal: rather than re-declaring the entire
 //! application module tree, it declares only those parser modules and the
@@ -110,4 +111,10 @@ pub mod lastfm {
 pub mod local {
     pub mod playlist_io;
     pub mod rhythmbox_import;
+}
+
+/// Internet radio: the hardened station-playlist parser (`.pls`, `.m3u`,
+/// `.xspf`, `.asx`) that reads untrusted response bodies.
+pub mod radio {
+    pub mod playlist;
 }

@@ -41,6 +41,7 @@ sidebar:
   top_clicked: "Meistgehört"
   top_voted: "Bestbewertet"
   stations_near_me: "Sender in der Nähe"
+  my_stations: "Meine Sender"
   playlists: "Wiedergabelisten"
   devices: "Geräte"
   usb_device: "USB-Gerät"
@@ -52,6 +53,26 @@ sidebar:
   rename: "Umbenennen"
   delete: "Löschen"
   edit_smart_playlist: "Intelligente Wiedergabeliste bearbeiten…"
+
+# ── My Stations (saved internet radio) ────────────────────────────
+radio_stations:
+  add_menu: "Sender hinzufügen…"
+  add_heading: "Sender hinzufügen"
+  edit_heading: "Sender bearbeiten"
+  edit_menu: "Sender bearbeiten…"
+  remove_menu: "Aus „Meine Sender“ entfernen"
+  dialog_body: "Geben Sie eine Stream-Adresse oder die Adresse einer Sender-Wiedergabeliste (.pls, .m3u, .m3u8, .xspf oder .asx) ein."
+  name_placeholder: "Sendername"
+  url_placeholder: "Stream- oder Wiedergabelisten-Adresse"
+  name_invalid: "Geben Sie einen Namen mit höchstens %{count} Zeichen ein."
+  url_invalid: "Geben Sie eine http://- oder https://-Adresse ohne Benutzernamen, Passwort oder #Fragment ein."
+  remove_heading: "Sender entfernen?"
+  remove_body: "„%{name}“ wird aus „Meine Sender“ entfernt. Sie können ihn später wieder hinzufügen."
+  remove_many_heading: "Ausgewählte Sender entfernen?"
+  remove_many_body: "Die ausgewählten Sender werden aus „Meine Sender“ entfernt. Sie können sie später wieder hinzufügen."
+  empty: "Noch keine gespeicherten Sender. Fügen Sie mit der Schaltfläche + neben „Meine Sender“ einen hinzu."
+  save_failed: "Ihre Sender konnten nicht gespeichert werden. Die Änderungen gehen beim Beenden von Tributary verloren."
+  limit_reached: "„Meine Sender“ ist voll. Entfernen Sie einen Sender, um einen weiteren hinzuzufügen."
 
 # ── Browser ────────────────────────────────────────────────────────
 browser:

@@ -659,6 +659,14 @@ fn append_context_menu_actions(
         &popup_plan.selection,
         session.mutation_context,
     );
+    build_saved_station_actions(
+        menu,
+        action_group,
+        active_key,
+        session.sm,
+        &popup_plan.selection,
+        session.column_view,
+    );
 
     // ── Properties… ──────────────────────────────────────────
     let automatic_device = active_source_is_automatic_device(session.sidebar_store, active_key);
@@ -1432,6 +1440,70 @@ fn build_download_action(
     menu.append(
         Some(rust_i18n::t!("context.download").as_ref()),
         Some("tracklist-ctx.download"),
+    );
+}
+
+/// The saved-station identities of every selected row, or `None` unless
+/// every selected row is a My Stations row.
+fn selected_station_ids(tracks: &[TrackObject]) -> Option<Vec<String>> {
+    tracks
+        .iter()
+        .map(|track| {
+            (track.source_id() == Some(SourceId::radio_browser()))
+                .then(|| crate::radio::stations::station_id_from_track_id(&track.track_id()))
+                .flatten()
+                .map(|id| id.to_string())
+        })
+        .collect::<Option<Vec<_>>>()
+        .filter(|ids| !ids.is_empty())
+}
+
+/// In My Stations, offer Edit Station for one selected station and Remove
+/// for one or more. Both open window dialogs; nothing changes from the menu.
+fn build_saved_station_actions(
+    menu: &gtk::gio::Menu,
+    action_group: &gtk::gio::SimpleActionGroup,
+    active_key: &str,
+    sm: &gtk::SortListModel,
+    selection: &SelectionSnapshot,
+    widget: &gtk::ColumnView,
+) {
+    if active_key != super::radio::MY_STATIONS_SOURCE_KEY {
+        return;
+    }
+    let Some(ids) = selected_tracks(sm, selection)
+        .as_deref()
+        .and_then(selected_station_ids)
+    else {
+        return;
+    };
+    if let [id] = ids.as_slice() {
+        let edit = gtk::gio::SimpleAction::new("edit-station", None);
+        let target = id.to_variant();
+        let widget = widget.downgrade();
+        edit.connect_activate(move |_, _| {
+            if let Some(widget) = widget.upgrade() {
+                let _ = widget.activate_action("win.radio-edit-station", Some(&target));
+            }
+        });
+        action_group.add_action(&edit);
+        menu.append(
+            Some(rust_i18n::t!("radio_stations.edit_menu").as_ref()),
+            Some("tracklist-ctx.edit-station"),
+        );
+    }
+    let remove = gtk::gio::SimpleAction::new("remove-stations", None);
+    let target = ids.to_variant();
+    let widget = widget.downgrade();
+    remove.connect_activate(move |_, _| {
+        if let Some(widget) = widget.upgrade() {
+            let _ = widget.activate_action("win.radio-remove-stations", Some(&target));
+        }
+    });
+    action_group.add_action(&remove);
+    menu.append(
+        Some(rust_i18n::t!("radio_stations.remove_menu").as_ref()),
+        Some("tracklist-ctx.remove-stations"),
     );
 }
 

@@ -41,6 +41,7 @@ sidebar:
   top_clicked: "Top Clicked"
   top_voted: "Top Voted"
   stations_near_me: "Stations Near Me"
+  my_stations: "My Stations"
   playlists: "Playlists"
   devices: "Devices"
   usb_device: "USB Device"
@@ -52,6 +53,26 @@ sidebar:
   rename: "Rename"
   delete: "Delete"
   edit_smart_playlist: "Edit Smart Playlist…"
+
+# ── My Stations (saved internet radio) ────────────────────────────
+radio_stations:
+  add_menu: "Add Station…"
+  add_heading: "Add Station"
+  edit_heading: "Edit Station"
+  edit_menu: "Edit Station…"
+  remove_menu: "Remove from My Stations"
+  dialog_body: "Enter a stream address, or the address of a station playlist (.pls, .m3u, .m3u8, .xspf or .asx)."
+  name_placeholder: "Station name"
+  url_placeholder: "Stream or playlist address"
+  name_invalid: "Enter a name of up to %{count} characters."
+  url_invalid: "Enter an http:// or https:// address without a user name, password or #fragment."
+  remove_heading: "Remove Station?"
+  remove_body: "“%{name}” will be removed from My Stations. You can add it again later."
+  remove_many_heading: "Remove Stations?"
+  remove_many_body: "The selected stations will be removed from My Stations. You can add them again later."
+  empty: "No saved stations yet. Use the + button beside My Stations to add one."
+  save_failed: "Your stations could not be saved. Changes will be lost when Tributary closes."
+  limit_reached: "My Stations is full. Remove a station to add another."
 
 # ── Browser ────────────────────────────────────────────────────────
 browser:

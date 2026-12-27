@@ -33,6 +33,7 @@ pub mod playlist_projection;
 pub mod preferences;
 pub mod properties_dialog;
 pub mod radio;
+mod radio_stations;
 pub mod removable_media;
 mod rhythmbox_migration;
 pub mod root_trust;
