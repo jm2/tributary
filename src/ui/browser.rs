@@ -4058,6 +4058,8 @@ mod tests {
                 crate::ui::header_bar::widget_tests::play_button_tooltip_follows_state();
                 crate::ui::header_bar::widget_tests::equalizer_button_follows_shuffle();
                 crate::ui::header_bar::widget_tests::now_playing_click_jumps_to_playing();
+                crate::ui::header_bar::widget_tests::now_playing_fills_the_header_between_its_buttons();
+                crate::ui::header_bar::widget_tests::now_playing_tooltip_shows_the_whole_track();
                 crate::ui::icons::widget_tests::bundled_icons_resolve_without_a_search_path();
                 crate::ui::playback::widget_tests::jump_to_playing_selects_the_playing_row();
                 crate::ui::playlist_editor::widget_tests::number_and_date_rows_gate_ok();
@@ -4099,6 +4101,10 @@ mod tests {
                 playlist_reload_keeps_search_and_scroll();
                 local_view_keeps_filters_search_and_scroll_across_a_same_source_full_sync();
                 deep_artist_stays_in_view_after_cross_filter_repopulation();
+
+                // Last: it initializes libadwaita, whose stylesheet then
+                // applies to everything after it.
+                crate::ui::header_bar::widget_tests::header_is_no_taller_than_a_stock_header();
             },
         ) else {
             return;

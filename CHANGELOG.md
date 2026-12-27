@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Now playing in wide windows** — The title, artist and album in the header bar now use all the
+  space between the playback buttons and the progress slider, starting beside the buttons, so
+  they're cut short only when the window is too narrow to show them. Hovering over them shows them
+  in full. (#465)
+- **Header bar height** — The header bar is now the same height as in other GNOME apps. The album
+  art in it is a little smaller, and the artist and album are in smaller type. (#467)
+
 ## [0.8.0] — 2026-12-24
 
 ### Added

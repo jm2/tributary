@@ -2982,11 +2982,10 @@ fn update_now_playing_ui(
     identity: Option<&PlaybackIdentity>,
     direct_playback_uri: Option<&str>,
 ) {
+    // The now-playing area's tooltip shows both labels in full.
     ctx.title_label.set_label(&item.title);
-    ctx.title_label.set_tooltip_text(Some(&item.title));
     let artist_album = format!("{} \u{2014} {}", item.artist, item.album);
     ctx.artist_label.set_label(&artist_album);
-    ctx.artist_label.set_tooltip_text(Some(&artist_album));
     // Start from the catalogue duration until the output reports its own, so
     // neither the labels nor a scrubber drag use the previous item's timeline.
     ctx.progress.show(0, item.duration_ms);

@@ -20,7 +20,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 
 use super::context_menu::ContextMenuPopupFn;
-use super::header_bar::HeaderBarWidgets;
+use super::header_bar::{HeaderBarWidgets, NowPlaying};
 use super::objects::SourceObject;
 use super::preferences::AppConfig;
 use browser_tabs::BrowserTabs;
@@ -63,7 +63,7 @@ pub struct NarrowLayout {
 struct Reflow {
     header: adw::HeaderBar,
     window_title: adw::WindowTitle,
-    now_playing: gtk::Box,
+    now_playing: NowPlaying,
     playback_box: gtk::Box,
     /// Repeat, Shuffle, and Equalizer, in order.
     modes: [gtk::Widget; 3],

@@ -39,6 +39,18 @@
     padding: 4px;
 }
 
+/* Now playing in the header bar (see src/ui/header_bar.rs). Like
+ * AdwWindowTitle, it may reach into the header's padding and its second
+ * line is smaller, so two lines fit a header of the standard height. */
+headerbar .now-playing {
+    margin-top: -6px;
+    margin-bottom: -6px;
+    min-height: 12px;
+}
+.now-playing-detail {
+    font-size: smaller;
+}
+
 /* Progress scrubber — thinner track */
 .progress-scrubber trough {
     min-height: 4px;

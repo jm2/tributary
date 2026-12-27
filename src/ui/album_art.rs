@@ -44,10 +44,10 @@ const MAX_LOCAL_ART_WORKERS: usize = 2;
 /// refused. This bounds pending work independently of the worker count.
 const MAX_PENDING_LOCAL_ART_JOBS: usize = 64;
 /// Side length (device pixels) the now-playing header thumbnail renders
-/// at. Mirrors the header bar's `set_pixel_size(36)` so a decoded header
-/// texture is bounded to the same on-screen size as its placeholder icon
-/// (see [`decode_art_thumbnail`]).
-const HEADER_ART_SIDE: i32 = 36;
+/// at. The header bar's artwork size, so a decoded header texture is
+/// bounded to the same on-screen size as its placeholder icon (see
+/// [`decode_art_thumbnail`]).
+const HEADER_ART_SIDE: i32 = super::header_bar::NOW_PLAYING_ART_SIZE;
 
 /// Global generation counter for album art requests.  Incremented on
 /// every track change; the worker checks this before sending results
