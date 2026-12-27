@@ -59,6 +59,7 @@ Each `finish-args` entry and why Tributary needs it:
 | `--talk-name=org.gtk.vfs.*` | GIO's volume monitor, which lists mounted drives. File access itself uses the mount paths above, not GVfs. |
 | `--talk-name=org.freedesktop.secrets` | Credentials kept in the desktop keyring (Secret Service). Tributary fails closed when the service is absent, locked or denied, and never falls back to files. |
 | `--own-name=org.mpris.MediaPlayer2.tributary` | MPRIS media controls and media keys. |
+| `--talk-name=org.kde.StatusNotifierWatcher` | The tray icon, which is off unless the user turns on **Show in System Tray**. The icon registers under Tributary's unique bus name, so no `org.kde.StatusNotifierItem-*` name is owned. See [background-playback.md](background-playback.md). |
 | `--filesystem=xdg-data/themes:ro`, `xdg-data/icons:ro` | Follow the user's GTK theme and icons. |
 
 Last.fm scrobbling needs application credentials injected at build time. A Flathub build has

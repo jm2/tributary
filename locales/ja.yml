@@ -121,6 +121,15 @@ preferences:
   devices: "デバイス"
   scan_local_devices_title: "マウント済みデバイスをスキャン"
   scan_local_devices_subtitle: "USBドライブやネットワークマウントなど、マウントされたドライブや共有を一覧表示し、音楽をスキャンします。"
+  # Preferences → Background Playback (#436). Linux and Windows say tray;
+  # macOS says menu bar.
+  background_playback: "バックグラウンド再生"
+  tray_title: "システムトレイに表示"
+  menu_bar_title: "メニューバーに表示"
+  tray_subtitle: "ウィンドウを閉じても Tributary は再生を続けます。トレイアイコンからウィンドウを再表示したり、終了したりできます。"
+  menu_bar_subtitle: "ウィンドウを閉じても Tributary は再生を続けます。メニューバーのアイコンからウィンドウを再表示したり、終了したりできます。"
+  tray_unavailable: "このデスクトップはトレイアイコンを表示しないため、ウィンドウを閉じると Tributary は終了します。GNOME では AppIndicator 拡張機能で表示できます。"
+  tray_failed: "アイコンを表示できなかったため、ウィンドウを閉じると Tributary は終了します。"
   chromecast: "Chromecast"
   cast_fixed_port_title: "固定ポートを使用"
   cast_fixed_port_subtitle: "Chromecastデバイスはこのポートに接続して音声を取得するため、ファイアウォールのルール1つで許可できます。キャスト中に変更を適用するには、別の出力に切り替えてから戻してください。"
@@ -670,6 +679,12 @@ rhythmbox_migration:
       automatic_rating_semantics: "自動プレイリストの評価規則を正確に表現できません"
       invalid_occurrence: "使用できるローカルファイルの場所がありません"
       unmatched_occurrence: "不一致パスとして保持します"
+
+# The tray (menu bar on macOS) icon's menu. Labels carry no mnemonics.
+tray:
+  show_window: "Tributary を表示"
+  hide_window: "Tributary を隠す"
+  quit: "Tributary を終了"
 
 # ── Equalizer ──────────────────────────────────────────────────────
 equalizer:

@@ -121,6 +121,15 @@ preferences:
   devices: "裝置"
   scan_local_devices_title: "掃描已掛載的裝置"
   scan_local_devices_subtitle: "列出並掃描已掛載的磁碟機和共用（如 USB 磁碟機和網路掛載）中的音樂。"
+  # Preferences → Background Playback (#436). Linux and Windows say tray;
+  # macOS says menu bar.
+  background_playback: "背景播放"
+  tray_title: "在系統匣中顯示"
+  menu_bar_title: "在選單列中顯示"
+  tray_subtitle: "關閉視窗後 Tributary 會繼續播放。使用系統匣圖示可重新顯示視窗或結束。"
+  menu_bar_subtitle: "關閉視窗後 Tributary 會繼續播放。使用選單列圖示可重新顯示視窗或結束。"
+  tray_unavailable: "此桌面不顯示系統匣圖示，因此關閉視窗會結束 Tributary。在 GNOME 中，AppIndicator 擴充功能可加入系統匣圖示。"
+  tray_failed: "無法顯示圖示，因此關閉視窗會結束 Tributary。"
   chromecast: "Chromecast"
   cast_fixed_port_title: "使用固定連接埠"
   cast_fixed_port_subtitle: "Chromecast 裝置會透過此連接埠連線取得音訊，因此只需一條防火牆規則即可放行。若要在投放時套用變更，請切換到其他輸出後再切換回來。"
@@ -670,6 +679,12 @@ rhythmbox_migration:
       automatic_rating_semantics: "無法精確表示自動播放清單的評分規則"
       invalid_occurrence: "項目中沒有可用的本機檔案位置"
       unmatched_occurrence: "項目將保留為未配對路徑"
+
+# The tray (menu bar on macOS) icon's menu. Labels carry no mnemonics.
+tray:
+  show_window: "顯示 Tributary"
+  hide_window: "隱藏 Tributary"
+  quit: "結束 Tributary"
 
 # ── Equalizer ──────────────────────────────────────────────────────
 equalizer:

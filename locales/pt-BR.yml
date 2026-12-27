@@ -121,6 +121,15 @@ preferences:
   devices: "Dispositivos"
   scan_local_devices_title: "Verificar dispositivos montados"
   scan_local_devices_subtitle: "Listar e verificar em busca de músicas as unidades e compartilhamentos montados, como unidades USB e montagens de rede."
+  # Preferences → Background Playback (#436). Linux and Windows say tray;
+  # macOS says menu bar.
+  background_playback: "Reprodução em segundo plano"
+  tray_title: "Mostrar na bandeja do sistema"
+  menu_bar_title: "Mostrar na barra de menus"
+  tray_subtitle: "Fechar a janela mantém o Tributary tocando. Use o ícone da bandeja para mostrar a janela de novo ou para sair."
+  menu_bar_subtitle: "Fechar a janela mantém o Tributary tocando. Use o ícone da barra de menus para mostrar a janela de novo ou para sair."
+  tray_unavailable: "Este ambiente não mostra ícones na bandeja, então fechar a janela encerra o Tributary. No GNOME, a extensão AppIndicator os adiciona."
+  tray_failed: "Não foi possível mostrar o ícone, então fechar a janela encerra o Tributary."
   chromecast: "Chromecast"
   cast_fixed_port_title: "Usar uma porta fixa"
   cast_fixed_port_subtitle: "Os dispositivos Chromecast se conectam a esta porta para buscar o áudio, então uma única regra de firewall basta para permiti-los. Para aplicar uma alteração durante a transmissão, mude para outra saída e volte."
@@ -670,6 +679,12 @@ rhythmbox_migration:
       automatic_rating_semantics: "a regra de avaliação da playlist automática não pode ser representada com exatidão"
       invalid_occurrence: "o item não tem um local de arquivo válido"
       unmatched_occurrence: "o item é preservado como caminho sem correspondência"
+
+# The tray (menu bar on macOS) icon's menu. Labels carry no mnemonics.
+tray:
+  show_window: "Mostrar o Tributary"
+  hide_window: "Ocultar o Tributary"
+  quit: "Sair do Tributary"
 
 # ── Equalizer ──────────────────────────────────────────────────────
 equalizer:

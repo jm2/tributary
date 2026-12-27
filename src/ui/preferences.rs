@@ -237,6 +237,11 @@ pub struct AppConfig {
     /// rather than failing the whole file.
     #[serde(default, deserialize_with = "deserialize_cast_http_port")]
     pub cast_http_port: Option<u16>,
+    /// Whether Tributary shows a tray (or menu bar) icon, and closing the
+    /// window hides it so playback continues. Default: false, so closing the
+    /// window quits.
+    #[serde(default)]
+    pub show_in_tray: bool,
 }
 
 impl AppConfig {
@@ -502,6 +507,7 @@ impl Default for AppConfig {
             download_path: None,
             scan_local_devices: true,
             cast_http_port: None,
+            show_in_tray: false,
         }
     }
 }
@@ -996,8 +1002,9 @@ impl LayoutTargets {
 /// * `on_album_artist_changed` — invoked when the artist grouping switch flips
 /// * `on_album_pane_artwork_changed` — invoked when album artwork turns on or off
 /// * `on_album_pane_artwork_size_changed` — invoked when the artwork size changes
-/// * `integration_groups` — groups for optional integrations (Last.fm), placed
-///   after the app's own settings and before the Import group
+/// * `integration_groups` — groups the window adds (Background Playback, and
+///   Last.fm where available), placed after the app's own settings and before
+///   the Import group
 #[allow(clippy::too_many_arguments)] // window-owned handles and callbacks the dialog drives
 pub fn show_preferences(
     parent: &adw::ApplicationWindow,
@@ -2568,6 +2575,25 @@ mod tests {
             serde_json::from_value(serde_json::to_value(&off).expect("serialize config"))
                 .expect("deserialize config");
         assert!(!round_trip.scan_local_devices);
+    }
+
+    /// The tray is opt-in: older configs and new ones keep closing the window
+    /// to quit, and a saved "on" survives a round trip (#436).
+    #[test]
+    fn show_in_tray_defaults_off_and_persists_on() {
+        let older = parse_config(r#"{"library_paths":["/music"]}"#)
+            .expect("deserialize config written before the tray switch");
+        assert!(!older.show_in_tray);
+        assert!(!AppConfig::default().show_in_tray);
+
+        let on = AppConfig {
+            show_in_tray: true,
+            ..AppConfig::default()
+        };
+        let saved = serde_json::to_value(&on).expect("serialize config");
+        assert_eq!(saved["show_in_tray"], serde_json::Value::Bool(true));
+        let round_trip: AppConfig = serde_json::from_value(saved).expect("deserialize config");
+        assert!(round_trip.show_in_tray);
     }
 
     #[test]

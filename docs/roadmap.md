@@ -85,6 +85,7 @@ and hardware checks, listed as V5 in [`task.md`](task.md).
 ## Design documents
 
 Current: [Last.fm scrobbling](lastfm-scrobbling.md), [equalizer](equalizer.md),
+[background playback](background-playback.md),
 [source identity and lifecycle](architecture/source-lifecycle.md),
 [source-scoped playlists](source-scoped-playlists.md),
 [Subsonic playlist sync](subsonic-playlist-sync.md),

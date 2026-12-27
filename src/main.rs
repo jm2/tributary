@@ -96,6 +96,7 @@ mod source_registry;
 mod subsonic;
 #[cfg(test)]
 mod test_log_capture;
+mod tray;
 mod ui;
 
 use std::cell::RefCell;
@@ -132,6 +133,9 @@ fn dispatch_application_quit<W, CloseWindow, QuitApplication>(
 fn request_application_quit(app: &adw::Application) {
     #[cfg(target_os = "android")]
     android::window::allow_close();
+    // With the tray icon on, closing the window only hides it; this close
+    // is a quit.
+    ui::background::request_quit();
     dispatch_application_quit(
         select_existing_window(app.active_window(), app.windows()),
         |window| window.close(),

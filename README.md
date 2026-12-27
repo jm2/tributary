@@ -24,6 +24,7 @@ Tributary provides a unified interface for managing and streaming music from mul
 | SQLite persistence (`SeaORM`) | ✅ |
 | GStreamer audio playback (`playbin3`) | ✅ |
 | MPRIS / SMTC / macOS Now Playing integration (`souvlaki`) | ✅ |
+| Background playback with a tray / menu bar icon | ✅ Optional, off by default |
 | Playback controls (play/pause, next/prev, seek, volume) | ✅ |
 | Ten-band equalizer with presets, preamp, and clip protection | ✅ Local output only |
 | Shuffle & repeat (off / all / one) with persistence | ✅ |
@@ -895,6 +896,28 @@ four minutes); tracks with no known duration use a more conservative rule descri
 **Recently Played** and **Top 25 Most Played** smart playlists, which refresh without restarting
 Tributary. Remote, radio, and removable tracks are not counted.
 
+### Background Playback
+
+Turn on **Show in System Tray** (**Show in Menu Bar** on macOS) under **Background Playback** in
+Preferences, and Tributary shows an icon there. Closing the window then hides it, and the music
+keeps playing. Click the icon (on macOS, choose **Show Tributary** from its menu), or launch
+Tributary again, to bring the window back. The icon's menu also has **Play/Pause**, **Previous**,
+**Next** and **Quit Tributary**. To quit, use that menu, **Quit** in the main menu, `Ctrl+Q` /
+`Cmd+Q`, or your desktop's media controls. The switch is off by default, and while it's off
+closing the window quits Tributary, as before.
+
+- **Linux** — the icon needs a desktop that shows tray icons (StatusNotifierItem), such as KDE
+  Plasma, Cinnamon or Xfce. GNOME needs the
+  [AppIndicator extension](https://extensions.gnome.org/extension/615/appindicator-support/).
+  Without one the switch says so, and closing the window still quits; if the tray goes away while
+  the window is hidden, the window comes back.
+- **Windows** — the icon is in the notification area. Windows may tuck it into the overflow
+  menu by the clock; drag it out to keep it in view.
+- **macOS** — the icon is a music note in the menu bar. The Dock icon stays while Tributary runs.
+- **Android** — there's no switch: Tributary already keeps playing in the background.
+
+[Background playback](docs/background-playback.md) explains how it works on each platform.
+
 ### Keyboard Shortcuts
 
 | Shortcut | Action |
@@ -917,6 +940,7 @@ Open **Preferences** from the hamburger menu (☰) to:
 - Toggle browser panes (Genre, Artist, Album, Folder) and choose the Album pane's artwork size
 - Show/hide tracklist columns, or reset their visibility, order, and widths to the defaults
 - Turn the location lookup for Stations Near Me on or off (see [Internet Radio](#internet-radio))
+- Keep playing after closing the window (see [Background Playback](#background-playback))
 - Import ratings, play counts, and playlists from Rhythmbox (see
   [Importing from Rhythmbox](#importing-from-rhythmbox))
 

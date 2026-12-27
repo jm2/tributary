@@ -124,6 +124,15 @@ preferences:
   devices: "Devices"
   scan_local_devices_title: "Scan Mounted Devices"
   scan_local_devices_subtitle: "List and scan mounted drives and shares, such as USB drives and network mounts, for music."
+  # Preferences → Background Playback (#436). Linux and Windows say tray;
+  # macOS says menu bar.
+  background_playback: "Background Playback"
+  tray_title: "Show in System Tray"
+  menu_bar_title: "Show in Menu Bar"
+  tray_subtitle: "Closing the window keeps Tributary playing. Use the tray icon to show the window again or to quit."
+  menu_bar_subtitle: "Closing the window keeps Tributary playing. Use the menu bar icon to show the window again or to quit."
+  tray_unavailable: "This desktop doesn't show tray icons, so closing the window quits Tributary. On GNOME, the AppIndicator extension adds them."
+  tray_failed: "The icon couldn't be shown, so closing the window quits Tributary."
   chromecast: "Chromecast"
   cast_fixed_port_title: "Use a Fixed Port"
   cast_fixed_port_subtitle: "Chromecast devices connect to this port to fetch audio, so one firewall rule can allow them. To apply a change while casting, switch to another output and back."
@@ -679,6 +688,12 @@ rhythmbox_migration:
       automatic_rating_semantics: "automatic playlist rating rule cannot be represented exactly"
       invalid_occurrence: "entry has no usable local file location"
       unmatched_occurrence: "entry is preserved as an unmatched path"
+
+# The tray (menu bar on macOS) icon's menu. Labels carry no mnemonics.
+tray:
+  show_window: "Show Tributary"
+  hide_window: "Hide Tributary"
+  quit: "Quit Tributary"
 
 # ── Equalizer ──────────────────────────────────────────────────────
 equalizer:

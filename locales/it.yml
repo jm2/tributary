@@ -121,6 +121,15 @@ preferences:
   devices: "Dispositivi"
   scan_local_devices_title: "Analizza i dispositivi montati"
   scan_local_devices_subtitle: "Elenca e analizza alla ricerca di musica le unità e le condivisioni montate, come unità USB e montaggi di rete."
+  # Preferences → Background Playback (#436). Linux and Windows say tray;
+  # macOS says menu bar.
+  background_playback: "Riproduzione in background"
+  tray_title: "Mostra nell’area di notifica"
+  menu_bar_title: "Mostra nella barra dei menu"
+  tray_subtitle: "Chiudendo la finestra, Tributary continua a riprodurre. Usa l’icona nell’area di notifica per mostrare di nuovo la finestra o per uscire."
+  menu_bar_subtitle: "Chiudendo la finestra, Tributary continua a riprodurre. Usa l’icona nella barra dei menu per mostrare di nuovo la finestra o per uscire."
+  tray_unavailable: "Questo desktop non mostra icone nell’area di notifica, quindi chiudere la finestra chiude Tributary. Su GNOME, l’estensione AppIndicator le aggiunge."
+  tray_failed: "Non è stato possibile mostrare l’icona, quindi chiudere la finestra chiude Tributary."
   chromecast: "Chromecast"
   cast_fixed_port_title: "Usa una porta fissa"
   cast_fixed_port_subtitle: "I dispositivi Chromecast si collegano a questa porta per ricevere l’audio, quindi basta una sola regola del firewall per consentirli. Per applicare una modifica durante la trasmissione, passa a un’altra uscita e poi torna indietro."
@@ -670,6 +679,12 @@ rhythmbox_migration:
       automatic_rating_semantics: "la regola di valutazione della playlist automatica non può essere rappresentata esattamente"
       invalid_occurrence: "la voce non ha una posizione di file locale utilizzabile"
       unmatched_occurrence: "la voce viene conservata come percorso senza corrispondenza"
+
+# The tray (menu bar on macOS) icon's menu. Labels carry no mnemonics.
+tray:
+  show_window: "Mostra Tributary"
+  hide_window: "Nascondi Tributary"
+  quit: "Esci da Tributary"
 
 # ── Equalizer ──────────────────────────────────────────────────────
 equalizer:

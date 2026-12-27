@@ -121,6 +121,15 @@ preferences:
   devices: "Appareils"
   scan_local_devices_title: "Analyser les appareils montés"
   scan_local_devices_subtitle: "Lister et analyser les lecteurs et partages montés, comme les clés USB et les montages réseau, à la recherche de musique."
+  # Preferences → Background Playback (#436). Linux and Windows say tray;
+  # macOS says menu bar.
+  background_playback: "Lecture en arrière-plan"
+  tray_title: "Afficher dans la zone de notification"
+  menu_bar_title: "Afficher dans la barre des menus"
+  tray_subtitle: "Fermer la fenêtre laisse Tributary jouer. L’icône de la zone de notification permet de réafficher la fenêtre ou de quitter."
+  menu_bar_subtitle: "Fermer la fenêtre laisse Tributary jouer. L’icône de la barre des menus permet de réafficher la fenêtre ou de quitter."
+  tray_unavailable: "Ce bureau n’affiche pas d’icônes dans la zone de notification, donc fermer la fenêtre quitte Tributary. Sous GNOME, l’extension AppIndicator les ajoute."
+  tray_failed: "L’icône n’a pas pu être affichée, donc fermer la fenêtre quitte Tributary."
   chromecast: "Chromecast"
   cast_fixed_port_title: "Utiliser un port fixe"
   cast_fixed_port_subtitle: "Les appareils Chromecast se connectent à ce port pour récupérer le son ; une seule règle de pare-feu suffit donc à les autoriser. Pour appliquer une modification pendant la diffusion, passez à une autre sortie puis revenez."
@@ -670,6 +679,12 @@ rhythmbox_migration:
       automatic_rating_semantics: "la règle de note de la liste automatique ne peut pas être représentée exactement"
       invalid_occurrence: "l’entrée ne comporte aucun emplacement de fichier local utilisable"
       unmatched_occurrence: "l’entrée est conservée comme chemin sans correspondance"
+
+# The tray (menu bar on macOS) icon's menu. Labels carry no mnemonics.
+tray:
+  show_window: "Afficher Tributary"
+  hide_window: "Masquer Tributary"
+  quit: "Quitter Tributary"
 
 # ── Equalizer ──────────────────────────────────────────────────────
 equalizer:

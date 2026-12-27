@@ -2197,16 +2197,42 @@ pub(crate) fn build_window(
             });
         },
     );
+    // ── Background playback: the tray icon (#436) ────────────────────
+    // With the tray on, a close request hides the window instead of running
+    // the quit path above; the icon, its menu and the header's playback
+    // buttons keep working while it is hidden.
+    let background = super::background::Background::new(
+        app,
+        &window,
+        Box::new(super::background::PlatformTray),
+        app_config.borrow().show_in_tray,
+        super::background::Commands::from_header(
+            app,
+            &hb.play_button,
+            &hb.prev_button,
+            &hb.next_button,
+        ),
+        super::background::labels(&rust_i18n::locale()),
+        super::background::icon_images(),
+    );
+    {
+        let background = background.clone();
+        hb.play_button.connect_icon_name_notify(move |button| {
+            background.set_playing(header_bar::play_button_shows_pause(button));
+        });
+    }
     let shutdown_config_saves = config_saves.clone();
     let shutdown_dividers = narrow_layout.wide_dividers();
+    let close_background = background.clone();
     window.connect_close_request(move |w| {
+        // Hiding saves these too, so a session ended by logout while hidden
+        // still remembers the window.
         save_window_geometry(w, shutdown_dividers.get());
         shutdown_config_saves.flush();
         if shutdown_complete.get() {
             return glib::Propagation::Proceed;
         }
-        begin_shutdown(w);
-        glib::Propagation::Stop
+        close_background.close_requested(|| begin_shutdown(w))
     });
 
     // The engine validates every root-trust request against fresh filesystem
@@ -2856,6 +2882,8 @@ pub(crate) fn build_window(
             let playback_progress = playback_progress.clone();
             let playback_notices = playback_notices.clone();
             let media_playback_admission = library_commands.clone();
+            let media_background = background.clone();
+            let media_app = app.downgrade();
 
             glib::MainContext::default().spawn_local(async move {
                 while let Ok(action) = media_rx.recv().await {
@@ -2914,6 +2942,13 @@ pub(crate) fn build_window(
                         }
                         MediaAction::Toggle => {
                             toggle_or_start(&ctx, shuffle.is_active());
+                        }
+                        // Also brings back a window hidden to the tray.
+                        MediaAction::Raise => media_background.show_window(None),
+                        MediaAction::Quit => {
+                            if let Some(app) = media_app.upgrade() {
+                                app.activate_action("quit", None);
+                            }
                         }
                         MediaAction::Stop => {
                             stop_playback(&ctx);
@@ -3811,6 +3846,7 @@ pub(crate) fn build_window(
         let bs = browser_state.clone();
         let master_for_pref = master_tracks.clone();
         let lastfm_settings = lastfm_settings.clone();
+        let prefs_background = background.clone();
         let prefs_action = gtk::gio::SimpleAction::new("show-preferences", None);
         prefs_action.connect_activate(move |_, _| {
             let bw_for_aa = bw.clone();
@@ -3855,6 +3891,16 @@ pub(crate) fn build_window(
             let lastfm_group = lastfm_settings
                 .available_in_build()
                 .then(|| crate::ui::lastfm_settings::build_lastfm_group(&win, &lastfm_settings));
+            // Platforms without a tray (Android) leave the background group out.
+            let window_groups: Vec<adw::PreferencesGroup> = super::background::preferences_group(
+                &prefs_background,
+                &cfg,
+                &saves,
+                &rust_i18n::locale(),
+            )
+            .into_iter()
+            .chain(lastfm_group)
+            .collect();
             preferences::show_preferences(
                 &win,
                 &layout,
@@ -3864,7 +3910,7 @@ pub(crate) fn build_window(
                 on_art_change,
                 on_art_size_change,
                 on_scan_devices_change,
-                lastfm_group.as_slice(),
+                &window_groups,
             );
         });
         window.add_action(&prefs_action);

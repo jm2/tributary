@@ -104,6 +104,11 @@ pub fn show_play_button_state(button: &gtk::Button, playing: bool) {
     button.update_property(&[gtk::accessible::Property::Label(&name)]);
 }
 
+/// Whether the play button offers Pause, that is, whether music is playing.
+pub fn play_button_shows_pause(button: &gtk::Button) -> bool {
+    button.icon_name().as_deref() == Some("media-playback-pause-symbolic")
+}
+
 /// The EQ button's icon, bundled with the app (see `ui::icons`): GNOME's icon
 /// theme has no equalizer icon.
 pub const EQUALIZER_ICON: &str = "io.github.jm2.tributary-equalizer-symbolic";
@@ -641,6 +646,7 @@ pub mod widget_tests {
             (false, "media-playback-start-symbolic", "header.play"),
         ] {
             show_play_button_state(&button, playing);
+            assert_eq!(play_button_shows_pause(&button), playing);
             assert_eq!(button.icon_name().as_deref(), Some(icon));
             assert_eq!(
                 button.tooltip_text().as_deref(),

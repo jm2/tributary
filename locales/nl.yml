@@ -121,6 +121,15 @@ preferences:
   devices: "Apparaten"
   scan_local_devices_title: "Gekoppelde apparaten scannen"
   scan_local_devices_subtitle: "Gekoppelde schijven en shares, zoals USB-schijven en netwerkkoppelingen, tonen en op muziek scannen."
+  # Preferences → Background Playback (#436). Linux and Windows say tray;
+  # macOS says menu bar.
+  background_playback: "Afspelen op de achtergrond"
+  tray_title: "Tonen in systeemvak"
+  menu_bar_title: "Tonen in menubalk"
+  tray_subtitle: "Na het sluiten van het venster blijft Tributary afspelen. Gebruik het pictogram in het systeemvak om het venster weer te tonen of af te sluiten."
+  menu_bar_subtitle: "Na het sluiten van het venster blijft Tributary afspelen. Gebruik het pictogram in de menubalk om het venster weer te tonen of af te sluiten."
+  tray_unavailable: "Deze desktop toont geen pictogrammen in het systeemvak, dus het venster sluiten sluit Tributary af. In GNOME voegt de extensie AppIndicator ze toe."
+  tray_failed: "Het pictogram kon niet worden getoond, dus het venster sluiten sluit Tributary af."
   chromecast: "Chromecast"
   cast_fixed_port_title: "Vaste poort gebruiken"
   cast_fixed_port_subtitle: "Chromecast-apparaten maken verbinding met deze poort om audio op te halen, zodat één firewallregel ze kan toelaten. Om een wijziging tijdens het casten toe te passen, schakelt u over naar een andere uitvoer en weer terug."
@@ -670,6 +679,12 @@ rhythmbox_migration:
       automatic_rating_semantics: "beoordelingsregel van automatische afspeellijst kan niet exact worden weergegeven"
       invalid_occurrence: "item heeft geen bruikbare lokale bestandslocatie"
       unmatched_occurrence: "item blijft behouden als niet-gevonden pad"
+
+# The tray (menu bar on macOS) icon's menu. Labels carry no mnemonics.
+tray:
+  show_window: "Tributary tonen"
+  hide_window: "Tributary verbergen"
+  quit: "Tributary afsluiten"
 
 # ── Equalizer ──────────────────────────────────────────────────────
 equalizer:

@@ -4060,6 +4060,13 @@ mod tests {
                 crate::ui::equalizer_panel::widget_tests::the_eq_button_shows_whether_the_equalizer_is_on();
                 crate::ui::equalizer_panel::widget_tests::clicking_the_eq_button_opens_the_window_without_toggling_it();
                 crate::ui::equalizer_panel::widget_tests::the_wheel_in_the_equalizer_window_moves_nothing();
+                crate::ui::background::widget_tests::closing_hides_to_the_tray_and_quit_shuts_down(
+                );
+                crate::ui::background::widget_tests::closing_quits_with_the_tray_off();
+                crate::ui::background::widget_tests::a_desktop_without_a_tray_never_strands_the_window();
+                crate::ui::background::widget_tests::a_refused_icon_is_reported_and_closing_quits();
+                crate::ui::background::widget_tests::the_preferences_switch_drives_the_tray();
+                crate::ui::background::widget_tests::bundled_icons_convert_to_argb_rows();
                 crate::ui::header_bar::widget_tests::play_button_tooltip_follows_state();
                 crate::ui::header_bar::widget_tests::equalizer_button_follows_shuffle();
                 crate::ui::header_bar::widget_tests::now_playing_click_jumps_to_playing();

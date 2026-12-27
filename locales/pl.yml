@@ -123,6 +123,15 @@ preferences:
   devices: "Urządzenia"
   scan_local_devices_title: "Skanuj zamontowane urządzenia"
   scan_local_devices_subtitle: "Wyświetlaj i skanuj w poszukiwaniu muzyki zamontowane dyski i udziały, takie jak dyski USB i zasoby sieciowe."
+  # Preferences → Background Playback (#436). Linux and Windows say tray;
+  # macOS says menu bar.
+  background_playback: "Odtwarzanie w tle"
+  tray_title: "Pokazuj w zasobniku systemowym"
+  menu_bar_title: "Pokazuj na pasku menu"
+  tray_subtitle: "Zamknięcie okna nie przerywa odtwarzania. Ikona w zasobniku pozwala ponownie wyświetlić okno lub zakończyć program."
+  menu_bar_subtitle: "Zamknięcie okna nie przerywa odtwarzania. Ikona na pasku menu pozwala ponownie wyświetlić okno lub zakończyć program."
+  tray_unavailable: "To środowisko nie wyświetla ikon w zasobniku, więc zamknięcie okna kończy działanie Tributary. W GNOME dodaje je rozszerzenie AppIndicator."
+  tray_failed: "Nie udało się wyświetlić ikony, więc zamknięcie okna kończy działanie Tributary."
   chromecast: "Chromecast"
   cast_fixed_port_title: "Użyj stałego portu"
   cast_fixed_port_subtitle: "Urządzenia Chromecast łączą się z tym portem, aby pobrać dźwięk, więc wystarczy jedna reguła zapory, by je dopuścić. Aby zastosować zmianę podczas przesyłania, przełącz na inne wyjście i z powrotem."
@@ -684,6 +693,12 @@ rhythmbox_migration:
       automatic_rating_semantics: "reguły ocen automatycznej listy nie można dokładnie odwzorować"
       invalid_occurrence: "wpis nie ma użytecznej lokalizacji pliku lokalnego"
       unmatched_occurrence: "wpis zostanie zachowany jako niedopasowana ścieżka"
+
+# The tray (menu bar on macOS) icon's menu. Labels carry no mnemonics.
+tray:
+  show_window: "Pokaż Tributary"
+  hide_window: "Ukryj Tributary"
+  quit: "Zakończ Tributary"
 
 # ── Equalizer ──────────────────────────────────────────────────────
 equalizer:

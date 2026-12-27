@@ -39,6 +39,10 @@ finish-args:
   - --talk-name=org.freedesktop.secrets
   # D-Bus ownership for MPRIS media keys
   - --own-name=org.mpris.MediaPlayer2.tributary
+  # The opt-in tray icon (Preferences → Show in System Tray). The item is
+  # registered under the connection's unique name, so no
+  # org.kde.StatusNotifierItem-* name is owned; hosts call back on that name.
+  - --talk-name=org.kde.StatusNotifierWatcher
   # System theme / icon access
   - --filesystem=xdg-data/themes:ro
   - --filesystem=xdg-data/icons:ro

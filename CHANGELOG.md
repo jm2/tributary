@@ -13,6 +13,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a pause icon while paused, and shows its text in bold in the accent colour. The mark follows the
   song through sorting, searching and track changes, appears in narrow windows and for radio
   stations, and screen readers announce the row as playing or paused. (#434)
+- **Keep playing in the background** — Turn on **Show in System Tray** (**Show in Menu Bar** on
+  macOS) in Preferences, and closing the window hides it while the music keeps playing. Click the
+  icon, or launch Tributary again, to bring the window back; the icon's menu also has Play/Pause,
+  Previous, Next and Quit. The switch is off by default, so closing the window still quits until
+  you turn it on. On Linux it needs a desktop that shows tray icons, such as KDE Plasma, Cinnamon or
+  Xfce, or GNOME with the AppIndicator extension. The desktop's media controls can now also bring
+  the window to the front and quit Tributary. (#436)
 
 ### Fixed
 

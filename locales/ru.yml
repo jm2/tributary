@@ -123,6 +123,15 @@ preferences:
   devices: "Устройства"
   scan_local_devices_title: "Сканировать подключённые устройства"
   scan_local_devices_subtitle: "Показывать и сканировать на наличие музыки подключённые диски и общие ресурсы, например USB-накопители и сетевые тома."
+  # Preferences → Background Playback (#436). Linux and Windows say tray;
+  # macOS says menu bar.
+  background_playback: "Фоновое воспроизведение"
+  tray_title: "Показывать в системном лотке"
+  menu_bar_title: "Показывать в строке меню"
+  tray_subtitle: "После закрытия окна Tributary продолжает играть. Значок в системном лотке снова показывает окно или завершает работу."
+  menu_bar_subtitle: "После закрытия окна Tributary продолжает играть. Значок в строке меню снова показывает окно или завершает работу."
+  tray_unavailable: "Это окружение не показывает значки в системном лотке, поэтому закрытие окна завершает Tributary. В GNOME их добавляет расширение AppIndicator."
+  tray_failed: "Не удалось показать значок, поэтому закрытие окна завершает Tributary."
   chromecast: "Chromecast"
   cast_fixed_port_title: "Использовать фиксированный порт"
   cast_fixed_port_subtitle: "Устройства Chromecast подключаются к этому порту за звуком, поэтому для них достаточно одного правила брандмауэра. Чтобы применить изменение во время трансляции, переключитесь на другой выход и обратно."
@@ -684,6 +693,12 @@ rhythmbox_migration:
       automatic_rating_semantics: "правило оценки автоматического плейлиста нельзя представить точно"
       invalid_occurrence: "у записи нет пригодного адреса локального файла"
       unmatched_occurrence: "запись сохранена как несопоставленный путь"
+
+# The tray (menu bar on macOS) icon's menu. Labels carry no mnemonics.
+tray:
+  show_window: "Показать Tributary"
+  hide_window: "Скрыть Tributary"
+  quit: "Выйти из Tributary"
 
 # ── Equalizer ──────────────────────────────────────────────────────
 equalizer:

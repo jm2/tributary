@@ -60,6 +60,10 @@ pub enum MediaAction {
     SetPosition(u64),
     /// Move by this many milliseconds, backwards when negative.
     SeekBy(i64),
+    /// Bring the window to the front (MPRIS `Raise`), even when hidden.
+    Raise,
+    /// Quit Tributary (MPRIS `Quit`).
+    Quit,
 }
 
 /// How far the Windows fast-forward and rewind buttons move, since they
@@ -97,6 +101,8 @@ fn media_action(event: MediaControlEvent) -> Option<MediaAction> {
             MediaAction::SeekBy(signed_ms(direction, offset))
         }
         MediaControlEvent::Seek(direction) => MediaAction::SeekBy(signed_ms(direction, SEEK_STEP)),
+        MediaControlEvent::Raise => MediaAction::Raise,
+        MediaControlEvent::Quit => MediaAction::Quit,
         other => {
             debug!("Unhandled media control event: {other:?}");
             return None;
@@ -545,7 +551,15 @@ mod tests {
             media_action(MediaControlEvent::Seek(SeekDirection::Backward)),
             Some(MediaAction::SeekBy(-10_000))
         );
-        assert_eq!(media_action(MediaControlEvent::Raise), None);
+        assert_eq!(
+            media_action(MediaControlEvent::Raise),
+            Some(MediaAction::Raise)
+        );
+        assert_eq!(
+            media_action(MediaControlEvent::Quit),
+            Some(MediaAction::Quit)
+        );
+        assert_eq!(media_action(MediaControlEvent::OpenUri("x".into())), None);
     }
 
     #[test]
