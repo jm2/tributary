@@ -568,6 +568,9 @@ mod tests {
         track::Model {
             id: id.to_owned(),
             file_path: format!("/{id}.flac"),
+            native_path: crate::local::native_path::encode_exact_display_text(&format!(
+                "/{id}.flac"
+            )),
             title: id.to_owned(),
             artist_name: String::new(),
             album_artist_name: None,

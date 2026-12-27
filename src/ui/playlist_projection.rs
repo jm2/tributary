@@ -107,7 +107,12 @@ pub fn project_playlist_rows(
 
 fn project_local(loaded: LoadedPlaylistEntry) -> Result<PlaylistRowSpec, PlaylistProjectionError> {
     let stored = loaded.stored;
-    match loaded.local_track {
+    // A track kept without an exact file path (#258) cannot play, so its
+    // entries show as unavailable; the entry and the track both survive.
+    match loaded
+        .local_track
+        .filter(|track| track.native_file_path().is_some())
+    {
         Some(track) => {
             let Some(track_id) = stored.track_id else {
                 return Err(PlaylistProjectionError::LocalIdentityMismatch);
@@ -221,7 +226,10 @@ mod tests {
     fn local_track(id: &str, title: &str) -> track::Model {
         track::Model {
             id: id.to_string(),
-            file_path: format!("/library/{id}.flac"),
+            file_path: crate::local::native_path::fixture_path(&format!("/library/{id}.flac")),
+            native_path: crate::local::native_path::encode_exact_display_text(
+                &crate::local::native_path::fixture_path(&format!("/library/{id}.flac")),
+            ),
             title: title.to_string(),
             artist_name: "Artist".to_string(),
             album_artist_name: None,
@@ -334,6 +342,27 @@ mod tests {
             PlaylistRowContent::AvailableLocal(track) if track.title == "First current title"
         ));
         assert!(matches!(rows[1].content(), PlaylistRowContent::Unavailable));
+    }
+
+    #[test]
+    fn an_entry_bound_to_a_track_without_an_exact_path_is_unavailable() {
+        let mut unproven = local_track("unproven", "Kept title");
+        unproven.native_path = None;
+        let rows = project_playlist_rows(
+            vec![loaded_local("entry", 0, Some("unproven"), Some(unproven))],
+            Vec::new(),
+        )
+        .expect("project the kept entry");
+
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].binding().entry_id(), "entry");
+        assert_eq!(
+            rows[0].binding().state(),
+            crate::ui::objects::PlaylistOccurrenceState::Unavailable(
+                PlaylistRowUnavailableReason::LocalTrackMissing
+            )
+        );
+        assert!(matches!(rows[0].content(), PlaylistRowContent::Unavailable));
     }
 
     #[tokio::test]
