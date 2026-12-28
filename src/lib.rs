@@ -109,6 +109,7 @@ pub mod lastfm {
 
 /// Playlist and Rhythmbox import parsers.
 pub mod local {
+    pub mod native_path;
     pub mod playlist_io;
     pub mod rhythmbox_import;
 }

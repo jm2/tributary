@@ -2,9 +2,9 @@
 app:
   not_playing: "Sin reproducción"
   scanning: "Escaneando biblioteca…"
-  unsupported_file_names_skipped:
-    one: "Se omitió %{count} archivo de audio: su nombre no es UTF-8 válido"
-    other: "Se omitieron %{count} archivos de audio: sus nombres no son UTF-8 válido"
+  unmatched_tracks_kept:
+    one: "No se puede reproducir %{count} pista: una versión anterior guardó su nombre de archivo de forma inexacta. Se conservan su historial y su valoración."
+    other: "No se pueden reproducir %{count} pistas: una versión anterior guardó sus nombres de archivo de forma inexacta. Se conservan su historial y sus valoraciones."
   live: "EN VIVO"
 
 # ── Header bar ─────────────────────────────────────────────────────
@@ -258,7 +258,6 @@ playlist_io:
   import_success_heading: "Lista XSPF importada"
   import_warning_heading: "Lista XSPF importada con advertencias"
   import_success_body: "Se importó «%{name}».\n\nCoincidencias: %{matched}\nSin coincidencia (conservadas): %{unmatched}\nFallidas (no importadas): %{failed}"
-  import_skipped_unsupported_names: "Omitidas (nombre de archivo no es UTF-8 válido): %{count}"
   import_failed_heading: "No se pudo importar la lista XSPF"
   import_rollback_body: "%{error}\n\nNo se confirmó ninguna lista ni entrada; se revirtieron todos los cambios en la base de datos."
   import_worker_failed_body: "El proceso de importación se detuvo antes de informar un resultado: %{error}\n\nNo se publicó ninguna lista confirmada."

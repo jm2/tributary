@@ -4845,8 +4845,8 @@ fn setup_library_events(
                     scan_spinner.set_visible(false);
                 }
 
-                LibraryEvent::UnsupportedFileNamesSkipped(count) => {
-                    toasts.add_toast(adw::Toast::new(&unsupported_file_names_message(
+                LibraryEvent::UnmatchedLegacyTracksKept(count) => {
+                    toasts.add_toast(adw::Toast::new(&unmatched_tracks_kept_message(
                         &rust_i18n::locale(),
                         count,
                     )));
@@ -5110,14 +5110,10 @@ fn setup_library_events(
     });
 }
 
-/// The notice for audio files the library refused because their names are
-/// not valid UTF-8.
-fn unsupported_file_names_message(locale: &str, count: usize) -> String {
-    let key = super::l10n::plural_key(
-        "app.unsupported_file_names_skipped",
-        locale,
-        &count.to_string(),
-    );
+/// The notice for tracks kept from an earlier version whose files could not
+/// be identified exactly (#258).
+fn unmatched_tracks_kept_message(locale: &str, count: usize) -> String {
+    let key = super::l10n::plural_key("app.unmatched_tracks_kept", locale, &count.to_string());
     rust_i18n::t!(key.as_str(), locale = locale, count = count).into_owned()
 }
 
@@ -5710,22 +5706,27 @@ mod identity_tests {
     use crate::local::playlist_sidebar::{PlaylistSidebarEntry, PlaylistSidebarKind};
 
     #[test]
-    fn unsupported_file_name_notice_selects_the_plural_form_in_every_catalog() {
+    fn unmatched_tracks_notice_selects_the_plural_form_in_every_catalog() {
         assert_eq!(
-            unsupported_file_names_message("en", 1),
-            "1 audio file skipped: its name isn’t valid UTF-8"
+            unmatched_tracks_kept_message("en", 1),
+            "1 track can’t be played: an earlier version stored its file name inexactly. \
+             Its history and rating are kept."
         );
         assert_eq!(
-            unsupported_file_names_message("en", 3),
-            "3 audio files skipped: their names aren’t valid UTF-8"
+            unmatched_tracks_kept_message("en", 3),
+            "3 tracks can’t be played: an earlier version stored their file names inexactly. \
+             Their history and ratings are kept."
         );
         for locale in rust_i18n::available_locales!() {
             for count in [1, 2, 5, 22] {
-                let message = unsupported_file_names_message(&locale, count);
+                let message = unmatched_tracks_kept_message(&locale, count);
                 assert!(
                     message.contains(&count.to_string()) && !message.contains("%{"),
                     "{locale} {count}: {message}"
                 );
+                if locale != "en" {
+                    assert_ne!(message, unmatched_tracks_kept_message("en", count));
+                }
             }
         }
     }
@@ -6656,7 +6657,7 @@ mod identity_tests {
             composer: None,
             genre: None,
             year: None,
-            file_path: Some(path.to_string()),
+            file_path: Some(path.into()),
             stream_url: None,
             cover_art_url: None,
             date_added: None,
@@ -6691,10 +6692,10 @@ mod identity_tests {
         };
         let (tx, rx) = async_channel::unbounded();
         for event in [
-            LibraryEvent::TrackRemoved(path("b.flac")),
+            LibraryEvent::TrackRemoved(path("b.flac").into()),
             LibraryEvent::TrackUpserted(Box::new(library_track(&path("c.flac")))),
             LibraryEvent::ScanComplete,
-            LibraryEvent::TrackRemoved(path("d.flac")),
+            LibraryEvent::TrackRemoved(path("d.flac").into()),
         ] {
             tx.try_send(event).unwrap();
         }
@@ -6705,7 +6706,7 @@ mod identity_tests {
         assert_eq!(batch.len(), 3);
         assert!(matches!(next, Some(LibraryEvent::ScanComplete)));
         assert!(
-            matches!(rx.try_recv(), Ok(LibraryEvent::TrackRemoved(removed)) if removed == path("d.flac"))
+            matches!(rx.try_recv(), Ok(LibraryEvent::TrackRemoved(removed)) if removed == std::path::Path::new(&path("d.flac")))
         );
 
         let mut rows = vec![arch_track_to_object(&library_track(&path("b.flac")))];

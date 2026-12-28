@@ -7771,7 +7771,7 @@ mod tests {
 
         let mut first = fixture_track(shared_id.clone());
         first.title = "First source".to_string();
-        first.file_path = Some(format!("/private/{secret}"));
+        first.file_path = Some(format!("/private/{secret}").into());
         first.stream_url = Some(
             Url::parse(&format!("https://stream.invalid/audio?token={secret}"))
                 .expect("fixture URL"),

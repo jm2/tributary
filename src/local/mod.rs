@@ -2,6 +2,7 @@
 
 pub mod backend;
 pub mod engine;
+pub mod native_path;
 #[cfg(test)]
 pub mod perf_fixtures;
 pub mod playback_history;

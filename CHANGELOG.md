@@ -42,6 +42,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The internet radio lists keep widths of their own. Dragging the edge of a column after Title now
   moves only that edge and the columns after it, instead of the columns before it; the last column
   takes up any spare width until you resize the window, when Title takes it again. (#521)
+- **File names that aren't valid UTF-8** — Audio files whose names contain bytes that aren't valid
+  UTF-8, such as Latin-1 names from an older system, are now indexed, played, renamed, tag-edited
+  and copied to devices, and XSPF playlists export and import them exactly. Two such names that
+  look alike stay separate tracks. Tracks an earlier version stored under an approximate name are
+  kept with their ratings, play counts and playlist entries instead of being removed at the next
+  scan; Tributary can't tell which file they meant, so they can't be played, and it says how many
+  it keeps. (#258)
 
 ## [0.8.0] — 2026-12-24
 

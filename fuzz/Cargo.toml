@@ -50,3 +50,9 @@ name = "fuzz_radio_playlist"
 path = "fuzz_targets/fuzz_radio_playlist.rs"
 doc = false
 test = false
+
+[[bin]]
+name = "fuzz_native_path"
+path = "fuzz_targets/fuzz_native_path.rs"
+doc = false
+test = false

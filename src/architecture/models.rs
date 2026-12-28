@@ -249,8 +249,10 @@ pub struct Track {
     /// Release year.
     pub year: Option<i32>,
 
-    /// Local file path (only for the local backend).
-    pub file_path: Option<String>,
+    /// Exact native path of a local file (only for the local backend). It is
+    /// never a lossy rendering: a name that is not valid UTF-8 keeps its bytes.
+    /// A local track whose file could not be identified exactly has none.
+    pub file_path: Option<std::path::PathBuf>,
 
     /// Credential-free playable reference, when one is intrinsic to the
     /// model. Authenticated remote backends leave this empty and resolve their

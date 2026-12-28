@@ -1017,10 +1017,7 @@ pub async fn prepare_rhythmbox_migration(
     }
 
     let database_tracks = track::Entity::find().all(db).await?;
-    let tracks_by_path: HashMap<&str, &track::Model> = database_tracks
-        .iter()
-        .map(|track| (track.file_path.as_str(), track))
-        .collect();
+    let tracks_by_path = tracks_by_exact_path_text(&database_tracks);
     let mut expected_tracks = HashMap::<String, ExpectedTrackState>::new();
     let mut expected_path_matches = HashMap::<String, Option<String>>::new();
     let mut mapped_source_tracks = HashMap::<PathBuf, Vec<usize>>::new();
@@ -1369,6 +1366,26 @@ pub async fn prepare_rhythmbox_migration(
     })
 }
 
+/// Library tracks by the exact text of their native paths, for matching the
+/// Unicode locations Rhythmbox stores.
+///
+/// A track whose native path is not valid UTF-8, or that has none (#258), is
+/// left out: its display text is a lossy rendering another file's exact name
+/// may share, so it must never be what a location matches.
+fn tracks_by_exact_path_text(tracks: &[track::Model]) -> HashMap<String, &track::Model> {
+    tracks
+        .iter()
+        .filter_map(|track| {
+            let text = track
+                .native_file_path()?
+                .into_os_string()
+                .into_string()
+                .ok()?;
+            Some((text, track))
+        })
+        .collect()
+}
+
 fn expected_track_state(track: &track::Model) -> ExpectedTrackState {
     ExpectedTrackState {
         id: track.id.clone(),
@@ -1457,10 +1474,7 @@ where
         .iter()
         .map(|track| (track.id.as_str(), track))
         .collect();
-    let current_by_path: HashMap<&str, &track::Model> = current_tracks
-        .iter()
-        .map(|track| (track.file_path.as_str(), track))
-        .collect();
+    let current_by_path = tracks_by_exact_path_text(&current_tracks);
     for expected in &prepared.expected_path_matches {
         let current_track_id = current_by_path
             .get(expected.file_path.as_str())
@@ -1679,14 +1693,9 @@ mod tests {
     }
 
     fn local_path(name: &str) -> PathBuf {
-        #[cfg(windows)]
-        {
-            PathBuf::from(format!(r"C:\music\{name}"))
-        }
-        #[cfg(not(windows))]
-        {
-            PathBuf::from(format!("/music/{name}"))
-        }
+        PathBuf::from(crate::local::native_path::fixture_path(&format!(
+            "/music/{name}"
+        )))
     }
 
     fn file_uri(path: &Path) -> String {
@@ -1699,6 +1708,9 @@ mod tests {
         track::ActiveModel {
             id: Set(id.to_string()),
             file_path: Set(path.to_str().expect("Unicode fixture path").to_string()),
+            native_path: Set(crate::local::native_path::encode_exact_display_text(
+                path.to_str().expect("Unicode fixture path"),
+            )),
             title: Set("Untrusted similarity bait".to_string()),
             artist_name: Set("Artist".to_string()),
             album_artist_name: Set(None),
@@ -2137,6 +2149,55 @@ mod tests {
             .unwrap();
 
         assert!(!request.requires_acknowledgement());
+    }
+
+    /// A Rhythmbox location is Unicode text, so it may spell exactly the lossy
+    /// display text of a library file whose name is not valid UTF-8 (#258).
+    /// It matches only a track whose exact native path is that text.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_location_never_matches_a_different_file_through_its_display_text() {
+        use std::os::unix::ffi::OsStrExt;
+
+        let db = database().await;
+        let literal = local_path("a\u{FFFD}.flac");
+        let invalid = local_path("x").with_file_name(std::ffi::OsStr::from_bytes(b"a\xff.flac"));
+        let mut row: track::ActiveModel = seed_track(&db, "invalid-name", &local_path("seed.flac"))
+            .await
+            .into();
+        row.file_path = Set(crate::local::native_path::display_text(&invalid));
+        row.native_path = Set(Some(crate::local::native_path::encode(&invalid).unwrap()));
+        row.update(&db).await.expect("store the non-UTF-8 row");
+        assert_eq!(
+            crate::local::native_path::display_text(&invalid),
+            literal.to_str().unwrap()
+        );
+        let uri = file_uri(&literal);
+        let rhythmdb = format!(
+            "<rhythmdb version=\"2.0\"><entry type=\"song\"><location>{uri}</location><play-count>9</play-count></entry></rhythmdb>"
+        );
+        let import =
+            parse_rhythmbox_documents(rhythmdb.as_bytes(), None, RhythmboxImportLimits::default())
+                .unwrap();
+
+        let request = prepare_rhythmbox_migration(&db, import, RhythmboxMigrationPolicy::default())
+            .await
+            .unwrap();
+        assert_eq!(request.summary().unmatched_tracks, 1);
+
+        let mut exact: track::ActiveModel = seed_track(&db, "literal-name", &literal).await.into();
+        exact.native_path = Set(Some(crate::local::native_path::encode(&literal).unwrap()));
+        exact
+            .update(&db)
+            .await
+            .expect("store the literal name's exact path");
+        let import =
+            parse_rhythmbox_documents(rhythmdb.as_bytes(), None, RhythmboxImportLimits::default())
+                .unwrap();
+        let request = prepare_rhythmbox_migration(&db, import, RhythmboxMigrationPolicy::default())
+            .await
+            .unwrap();
+        assert_eq!(request.summary().unmatched_tracks, 0);
     }
 
     #[tokio::test]

@@ -2222,6 +2222,9 @@ mod tests {
         track::ActiveModel {
             id: Set("local-match".to_string()),
             file_path: Set("/music/match.flac".to_string()),
+            native_path: Set(crate::local::native_path::encode_exact_display_text(
+                "/music/match.flac",
+            )),
             title: Set("match".to_string()),
             artist_name: Set("artist".to_string()),
             album_artist_name: Set(None),

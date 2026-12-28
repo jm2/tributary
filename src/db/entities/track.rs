@@ -9,8 +9,20 @@ pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
     pub id: String,
 
-    #[sea_orm(unique)]
+    /// Display text for the file's location: exact when its native path is
+    /// valid UTF-8, otherwise lossy, so two files may share it. Used only for
+    /// presentation, sorting and search, never to find or open a file (#258).
     pub file_path: String,
+
+    /// The authoritative, lossless key of the file's native path, unique
+    /// among tracks (see `crate::local::native_path`).
+    ///
+    /// `NULL` marks a row kept from an older library whose stored text could
+    /// not prove which file it named. Such a row keeps its rating, history
+    /// and playlist entries, but has no file: it is never played, written,
+    /// exported, matched to a file found by a scan, or removed by one.
+    #[sea_orm(unique)]
+    pub native_path: Option<Vec<u8>>,
 
     pub title: String,
     pub artist_name: String,
@@ -41,3 +53,12 @@ pub struct Model {
 pub enum Relation {}
 
 impl ActiveModelBehavior for ActiveModel {}
+
+impl Model {
+    /// The exact native path of this track's file, or `None` when the row has
+    /// no file it can prove: a quarantined legacy row, or a key this build
+    /// cannot read.
+    pub fn native_file_path(&self) -> Option<std::path::PathBuf> {
+        crate::local::native_path::decode(self.native_path.as_deref()?).ok()
+    }
+}

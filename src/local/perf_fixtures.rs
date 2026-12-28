@@ -434,7 +434,10 @@ fn track_bytes(track: &Track) -> usize {
         + track.album_artist_name.as_ref().map_or(0, String::len)
         + track.composer.as_ref().map_or(0, String::len)
         + track.genre.as_ref().map_or(0, String::len)
-        + track.file_path.as_ref().map_or(0, String::len)
+        + track
+            .file_path
+            .as_ref()
+            .map_or(0, |path| path.as_os_str().len())
         + track.format.as_ref().map_or(0, String::len)
         + track
             .native_track_id

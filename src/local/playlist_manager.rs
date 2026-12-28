@@ -447,7 +447,14 @@ impl PlaylistManager {
         let mut position = 0i32;
 
         for source in imported {
-            let has_path = !source.file_path.trim().is_empty();
+            // Only exact text can be kept as later path evidence; a name that
+            // is not valid UTF-8 matches now by its native path or not at all.
+            let path_evidence = source
+                .file_path
+                .as_deref()
+                .and_then(std::path::Path::to_str)
+                .map(str::to_owned);
+            let has_path = path_evidence.is_some() || source.file_path.is_some();
             let has_fingerprint =
                 !source.title.trim().is_empty() && !source.artist.trim().is_empty();
             if !has_path && !has_fingerprint {
@@ -475,17 +482,22 @@ impl PlaylistManager {
                     counts.matched += 1;
                     (
                         Some(track.id.clone()),
-                        has_path.then(|| source.file_path.clone()),
+                        path_evidence,
                         normalize_fingerprint(&track.title),
                         normalize_fingerprint(&track.artist_name),
                         normalize_fingerprint(&track.album_title),
                         valid_track_match_duration(track),
                     )
                 } else {
+                    if path_evidence.is_none() && !has_fingerprint {
+                        // Nothing that could ever relink this entry survives.
+                        counts.failed += 1;
+                        continue;
+                    }
                     counts.unmatched += 1;
                     (
                         None,
-                        has_path.then(|| source.file_path.clone()),
+                        path_evidence,
                         normalize_fingerprint(&source.title),
                         normalize_fingerprint(&source.artist),
                         normalize_fingerprint(&source.album),
@@ -1271,12 +1283,19 @@ where
 
 /// The retained path and fingerprint of an orphaned entry as matcher input.
 /// A negative stored duration is treated as absent.
+///
+/// Stored path text containing U+FFFD may be a lossy rendering of some other
+/// name, so it is never exact-path evidence (#258); the fingerprint remains.
 fn orphan_match_evidence(orphan: &playlist_entry::Model) -> ImportedTrack {
     ImportedTrack {
         title: orphan.match_title.clone(),
         artist: orphan.match_artist.clone(),
         album: orphan.match_album.clone(),
-        file_path: orphan.match_file_path.clone().unwrap_or_default(),
+        file_path: orphan
+            .match_file_path
+            .as_deref()
+            .filter(|path| super::native_path::display_text_is_exact(path))
+            .map(std::path::PathBuf::from),
         duration_secs: orphan
             .match_duration_secs
             .and_then(|value| u64::try_from(value).ok()),
@@ -1859,9 +1878,17 @@ mod tests {
         album: &str,
         duration_secs: Option<i64>,
     ) -> track::Model {
+        // An absolute fixture path is written Unix-style; store this
+        // platform's form of it.
+        let file_path = if file_path.starts_with('/') {
+            crate::local::native_path::fixture_path(file_path)
+        } else {
+            file_path.to_owned()
+        };
         let model = track::Model {
             id: id.to_string(),
-            file_path: file_path.to_string(),
+            native_path: crate::local::native_path::encode_exact_display_text(&file_path),
+            file_path,
             title: title.to_string(),
             artist_name: artist.to_string(),
             album_artist_name: None,
@@ -2341,35 +2368,37 @@ mod tests {
                 title: "Wrong metadata".to_string(),
                 artist: "Wrong artist".to_string(),
                 album: String::new(),
-                file_path: existing.file_path.clone(),
+                file_path: existing.native_file_path(),
                 duration_secs: None,
             },
             ImportedTrack {
                 title: " canonical title ".to_string(),
                 artist: "CANONICAL ARTIST".to_string(),
                 album: "Canonical Album".to_string(),
-                file_path: String::new(),
+                file_path: None,
                 duration_secs: Some(180),
             },
             ImportedTrack {
                 title: String::new(),
                 artist: String::new(),
                 album: String::new(),
-                file_path: "/music/available-later.flac".to_string(),
+                file_path: Some(
+                    crate::local::native_path::fixture_path("/music/available-later.flac").into(),
+                ),
                 duration_secs: Some(200),
             },
             ImportedTrack {
                 title: "No artist".to_string(),
                 artist: String::new(),
                 album: String::new(),
-                file_path: String::new(),
+                file_path: None,
                 duration_secs: None,
             },
             ImportedTrack {
                 title: "Exact path must not bypass schema validation".to_string(),
                 artist: "Artist".to_string(),
                 album: String::new(),
-                file_path: existing.file_path.clone(),
+                file_path: existing.native_file_path(),
                 duration_secs: Some(2_147_483_648_u64),
             },
         ];
@@ -2408,7 +2437,7 @@ mod tests {
         assert_eq!(before[2].local_track_id, None);
         assert_eq!(
             before[2].match_file_path.as_deref(),
-            Some("/music/available-later.flac")
+            Some(crate::local::native_path::fixture_path("/music/available-later.flac").as_str())
         );
 
         let later = insert_track(
@@ -2454,7 +2483,7 @@ mod tests {
             title: "Conflicting external title".to_string(),
             artist: "Conflicting external artist".to_string(),
             album: String::new(),
-            file_path: existing.file_path,
+            file_path: existing.native_file_path(),
             duration_secs: None,
         }];
         let manager = PlaylistManager::new(db.clone());
@@ -2491,14 +2520,14 @@ mod tests {
                 title: "One".to_string(),
                 artist: "Artist".to_string(),
                 album: "Album".to_string(),
-                file_path: String::new(),
+                file_path: None,
                 duration_secs: None,
             },
             ImportedTrack {
                 title: "Two".to_string(),
                 artist: "Artist".to_string(),
                 album: "Album".to_string(),
-                file_path: String::new(),
+                file_path: None,
                 duration_secs: None,
             },
         ];
@@ -2531,7 +2560,7 @@ mod tests {
             title: "Song".to_string(),
             artist: "Artist".to_string(),
             album: String::new(),
-            file_path: String::new(),
+            file_path: None,
             duration_secs: None,
         }];
 
@@ -3771,7 +3800,7 @@ mod tests {
             title: overflowing.title.clone(),
             artist: overflowing.artist_name.clone(),
             album: overflowing.album_title.clone(),
-            file_path: String::new(),
+            file_path: None,
             duration_secs: Some(i32::MAX as u64),
         }];
         let import_result = manager

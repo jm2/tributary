@@ -1,26 +1,127 @@
 # Native local-path authority design (R11 / #258)
 
-Status: design contract, no implementation in this bead. This document is the
-deliverable the R11 acceptance calls for: a versioned reversible native-path
-representation plus an explicit unsupported-input boundary, for review before
-any behavior changes. It authorizes follow-up implementation beads; it does not
-ship them.
+Status: implemented for the built-in local library (#258), on the
+`burndown/258-native-paths` branch, as schema migration 21
+(`src/db/migration/m20261227_000021_native_track_paths.rs`) and the codec in
+`src/local/native_path.rs`. The safe refusal that PR #410 shipped in the
+meantime is withdrawn: files whose names are not valid UTF-8 are indexed again,
+now under their exact native paths. §0 below records what was built and where it
+departs from the contract; §1–§13 are the reviewed contract, kept as written
+for the record.
 
-Implemented: safe refusal (PR #410); lossless representation remains future
-work. The local library now admits only paths that are valid UTF-8, so a stored
-`file_path` is always the exact native path. The scanner and the watcher refuse
-an audio file whose name is not valid UTF-8 instead of storing a lossy
-rendering, log it once per session in escaped form, and tell the user how many
-files were skipped; XSPF import skips and counts entries whose location decodes
-to such a name. This is a narrower boundary than §7's replacement-character
-refusal: a file literally named with U+FFFD is valid UTF-8 and indexes
-normally, and a legacy row stored by an earlier lossy conversion is no longer
-kept alive by the refused file, so the next complete authoritative scan removes
-it like any other missing track (it is removed, not quarantined, and its rating
-and history go with it). The one ambiguity left without native keys is a legacy
-lossy row whose text exactly names a literal U+FFFD file: that row is reused
-for the literal file. The versioned key, migration, quarantine, and lossless
-import/export described below are not implemented.
+## 0. Implementation status
+
+What ships:
+
+- **Representation (§3).** `tracks.native_path` is a nullable BLOB: one tag
+  byte, then the path's native code units. Tag `0x01` is Unix v1 (the raw
+  `OsStr` bytes); tag `0x02` is Windows v1 (UTF-16 code units, little-endian,
+  unpaired surrogates kept). A later format takes a new tag. A key is at most
+  65 537 bytes, and only canonical keys exist: an absolute path below a
+  filesystem root, with no `.`, `..` or empty component and no NUL. `decode` accepts a key only if encoding
+  the result reproduces it byte for byte, and fails closed on an unknown tag,
+  another platform's key, or any other spelling. Nothing is case-folded or
+  Unicode-normalized, so NFC and NFD names are different keys. A `CHECK`
+  constraint holds the column to `NULL` or a blob of 2–65 537 bytes, and the
+  unique index `idx_tracks_native_path` is on this column alone.
+- **Display text (§3.4).** `tracks.file_path` stays under its old name as
+  display text: it loses its `UNIQUE` constraint and is used for presentation,
+  sorting and search only. It never opens a file, matches a file, or proves
+  identity.
+- **Migration (§4.2, §4.3).** The upgrade rebuilds `tracks` with the FK-safe
+  protocol of §4.2 on one dedicated connection: `PRAGMA foreign_keys = OFF`
+  before `BEGIN IMMEDIATE`, read back and refused if it did not take effect;
+  copy, drop, rename; recreate the indexes; compare the exact
+  `(entry id, local_track_id)` pairs of every bound playlist entry with a
+  snapshot taken before the drop; `PRAGMA foreign_key_check`; then foreign keys
+  back on, read back and checked again. It never uses `legacy_alter_table`.
+  Every column, every row ID, and every binding is kept; a failure anywhere
+  rolls back to the untouched old table. Keys are backfilled in keyset pages of
+  512 rows. Text without U+FFFD gets the key of the path it spells: the lossy
+  conversion earlier versions used inserted U+FFFD exactly where it changed a
+  name, so such text is provably the exact path. Text with U+FFFD, and text
+  `encode` refuses (relative, a `..` component, a bare root), gets `NULL`.
+  Text with a redundant separator or `.` gets the key of the path it names;
+  when two rows' texts name the same path (`/music//a.flac` and
+  `/music/a.flac`), only the row spelled canonically keeps the key, and if
+  neither is, neither does. The pre-upgrade backup
+  (`backups/library-schema20-*.db`) is written as for every schema change.
+  Re-running the migration at the new schema only validates it, and startup
+  revalidation checks the column, its `CHECK`, and the unique index.
+- **Quarantine (§4.4).** A row with `NULL` is kept with its ID, rating, play
+  count, history and playlist entries. Scans never delete it, never hand its
+  identity to a file they find (that file gets a row of its own), and never
+  resolve it later: there is no evidence that could. It is left out of the
+  library list, can't be played, and its playlist entries show as an
+  unavailable track. After the startup scan the app says once how many such
+  tracks it keeps. Removing a library folder in Preferences still forgets the
+  rows under it, quarantined or not, by their display text: roots are valid
+  UTF-8 and a lossy rendering keeps every valid UTF-8 prefix of a name, so
+  display text never places a row outside a folder that holds it.
+- **Downgrade (§4.5).** `down()` runs the same protocol in reverse, and
+  refuses, changing nothing, while any row is quarantined or holds a key its
+  display text cannot reproduce: the old schema could not hold it exactly.
+- **Scanner and watcher (§5).** Every path `encode` accepts is indexed; a path
+  it refuses (a relative or `..` path, a NUL, an absurd length) is skipped and
+  logged in escaped form, never as raw bytes. File-watcher events are screened
+  only for names that could never be stored (`check_representable`); each
+  path is encoded in full where it is stored or looked up. Lookup, stale
+  removal, case-only renames, paired file and directory renames, watched
+  removals, and root reauthorization all use the exact key; display text plays
+  no part.
+- **Fuzzing.** `fuzz/fuzz_targets/fuzz_native_path.rs` checks that `decode`
+  never panics, accepts only keys that re-encode byte for byte, and that every
+  path `encode` accepts round-trips with the same components. A randomized
+  round trip run while building this found that a bare root (`/`) encoded to a
+  key `decode` refused; `encode` now refuses a path that names no file.
+- **Consumers (§6).** Playback resolves the decoded key under the retained root
+  authority and refuses a quarantined row before touching the filesystem.
+  Track rows in the UI carry a `file://` URI built from the exact path, which
+  `url` percent-encodes byte for byte, so tag writes, Properties, drag to a
+  file manager, the folder browser and Copy to Device get the exact path back
+  from it. Copy to Device reads from the exact path and builds device names
+  from tags as Unicode text, which FAT and exFAT store as valid UTF-16; a
+  quarantined track counts as unavailable. Download writes files named from
+  server metadata, which are always Unicode, and needs no change. Rhythmbox
+  migration matches a location only against a track whose exact native path
+  is that text.
+
+Where it departs from the contract, and why:
+
+- **No `display_path` rename and no capability marker (§4.1, §4.5).** Both
+  existed to stop an older binary from using `file_path` as authority over an
+  upgraded database. The startup ledger guard (`src/db/upgrade.rs`, a database
+  migrated by a newer build) and `sea-orm-migration` (an unknown applied
+  migration) already refuse to open such a database at all, so the rename
+  would only have touched every query in the tree for no gain.
+- **A BLOB with a tag byte instead of hex text (§3.1).** SQLite compares blobs
+  byte for byte, so uniqueness and lookups need no hex layer, and keys are half
+  the size. The removable-media `TrackId` encoding in `identity.rs` is a
+  separate, string-typed contract and is unchanged.
+- **Two quarantine states, not four (§4.4).** `legacy_verified_utf8` guarded
+  older consumers that the ledger guard now locks out, and its promotion rule
+  added nothing: a row whose text is provably exact behaves exactly as it did
+  before the upgrade, including removal when a complete scan proves its file
+  gone.
+- **XSPF locations are `file://` URIs (§6.3.1).** Export writes the standard
+  URI with every byte of a name that is not valid UTF-8 percent-encoded, and
+  import decodes it back to the same bytes, so other players can still read
+  the playlist. A location that decodes to a path `encode` refuses is ignored.
+  A quarantined track is exported without a location. On Windows a name with
+  an unpaired surrogate has no `file://` URI, so its entry is exported without
+  one.
+
+Not done:
+
+- `playlist_entries.match_native_path` (§4.1, §6.3.1). An imported entry whose
+  path is not valid UTF-8 and matches no track keeps only its title, artist,
+  album and duration for later relinking, and stored path text that contains
+  U+FFFD is never used as path evidence.
+- Rhythmbox import still refuses a location that is not valid UTF-8 (§10).
+- A dedicated "file not identified" reason for a quarantined track's playlist
+  rows; they use the missing-track reason.
+- The Windows and macOS code paths are compiled only by CI, and the Windows
+  codec is tested through its pure UTF-16 helpers.
 
 Revision 6 (this head) continues the corrective chain over the independently
 rejected heads `16140be0d03d17c1f299cf7690adea6648722160` (Revision 2),

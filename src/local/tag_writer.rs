@@ -3120,6 +3120,34 @@ mod tests {
         }
     }
 
+    /// A file whose name is not valid UTF-8 is written in place under its
+    /// exact name (#258), beside a sibling whose name renders identically,
+    /// which is left untouched; no private sibling outlives the save.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_tag_write_reaches_exactly_the_file_whose_name_is_not_utf8() {
+        use std::os::unix::ffi::OsStrExt;
+
+        let directory = TestDirectory::new("non-utf8-name");
+        let target = directory
+            .path
+            .join(std::ffi::OsStr::from_bytes(b"date\xff.flac"));
+        let sibling = directory
+            .path
+            .join(std::ffi::OsStr::from_bytes(b"date\xfe.flac"));
+        std::fs::write(&target, FLAC_DATE_FIXTURE).expect("write the target");
+        std::fs::write(&sibling, FLAC_DATE_FIXTURE).expect("write the sibling");
+        assert_eq!(target.to_string_lossy(), sibling.to_string_lossy());
+
+        write_tags(&target, &year("2019")).expect("write through the exact name");
+
+        let parsed = parse(&target);
+        assert_eq!(parsed.year, Some(2019));
+        assert_eq!(parsed.file_path, target);
+        assert_eq!(parse(&sibling).year, Some(2007), "the sibling is untouched");
+        assert!(directory.temp_files().is_empty());
+    }
+
     /// A Vorbis comment may carry a legacy `YEAR` beside `DATE`. A year edit
     /// rewrites both and a clear removes both, so they never disagree.
     #[test]

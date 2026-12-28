@@ -52,9 +52,6 @@ and hardware checks, listed as V5 in [`task.md`](task.md).
 
 ## Waiting for a decision
 
-- **Non-UTF-8 file names ([#258]).** Such files are refused with a notice. Keeping tracks stored
-  by older versions (instead of removing them at the next scan) and indexing these files
-  losslessly would need a schema change.
 - **Opening several files from the file manager** plays the first valid one; queueing all of them
   needs a product decision.
 
@@ -100,6 +97,5 @@ Superseded, kept for background: [offline media](offline-media.md) and the
 
 [#46]: https://github.com/jm2/tributary/issues/46
 [#50]: https://github.com/jm2/tributary/issues/50
-[#258]: https://github.com/jm2/tributary/issues/258
 [#266]: https://github.com/jm2/tributary/issues/266
 [#336]: https://github.com/jm2/tributary/issues/336
