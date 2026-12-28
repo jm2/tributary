@@ -46,6 +46,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   larger, so longer playlist names and more browser rows fit. (#522)
 - **Column widths** — Column widths you drag in the track list are now remembered the next time
   Tributary starts, and Reset to Defaults under Visible Columns in Preferences puts them back too.
+  A column you size to its content, by double-clicking the edge of its heading, stays that way.
   The internet radio lists keep widths of their own. Dragging the edge of a column after Title now
   moves only that edge and the columns after it, instead of the columns before it; the last column
   takes up any spare width until you resize the window, when Title takes it again. (#521)

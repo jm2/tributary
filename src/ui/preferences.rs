@@ -108,10 +108,24 @@ fn normalize_column_keys(keys: &mut Vec<String>) {
 /// say from a hand-edited file, is applied at the nearer end.
 pub const COLUMN_WIDTHS: std::ops::RangeInclusive<i32> = 24..=4000;
 
+/// The saved width of a column the user set to size itself, by
+/// double-clicking its edge: GTK's own `fixed-width` for "none".
+pub const AUTOMATIC_COLUMN_WIDTH: i32 = -1;
+
+/// A column width as it is saved and given back: automatic sizing stays
+/// automatic, and any other width is brought within [`COLUMN_WIDTHS`].
+pub fn bounded_column_width(width: i32) -> i32 {
+    if width == AUTOMATIC_COLUMN_WIDTH {
+        width
+    } else {
+        width.clamp(*COLUMN_WIDTHS.start(), *COLUMN_WIDTHS.end())
+    }
+}
+
 /// Rewrite persisted column-width keys as stable IDs, as
-/// [`normalize_column_keys`] does for the order, and bring each width within
-/// [`COLUMN_WIDTHS`]. An unknown key is dropped; where a legacy title and its
-/// ID both appear, the ID's width wins.
+/// [`normalize_column_keys`] does for the order, and bound each width as
+/// [`bounded_column_width`] does. An unknown key is dropped; where a legacy
+/// title and its ID both appear, the ID's width wins.
 fn normalize_column_widths(widths: &mut std::collections::BTreeMap<String, i32>) {
     let mut normalized = std::collections::BTreeMap::new();
     let (exact, legacy): (Vec<_>, Vec<_>) = std::mem::take(widths)
@@ -121,7 +135,7 @@ fn normalize_column_widths(widths: &mut std::collections::BTreeMap<String, i32>)
         if let Some(id) = column_id_from_persisted(&key) {
             normalized
                 .entry(id.to_string())
-                .or_insert_with(|| width.clamp(*COLUMN_WIDTHS.start(), *COLUMN_WIDTHS.end()));
+                .or_insert_with(|| bounded_column_width(width));
         }
     }
     *widths = normalized;
@@ -2762,7 +2776,8 @@ mod tests {
         let config = parse_config(
             r#"{"library_paths":["/music"],
                 "column_widths":{"Bewertung":90,"Rating":110,"Title":300,"Lyrics":80,
-                    "Album":5,"Genre":99999,"Year":"wide","Plays":12.5,"Time":-3000000000},
+                    "Album":5,"Genre":99999,"Year":"wide","Plays":12.5,"Time":-3000000000,
+                    "Artist":-1,"Composer":-2},
                 "radio_column_widths":[1,2]}"#,
         )
         .expect("a bad width doesn't fail the file");
@@ -2776,11 +2791,14 @@ mod tests {
             widths,
             [
                 ("Album", 24),
+                ("Artist", AUTOMATIC_COLUMN_WIDTH),
+                ("Composer", 24),
                 ("Genre", 4000),
                 ("Rating", 110),
                 ("Title", 300)
             ],
-            "the ID wins over its legacy title, and unknown or non-whole widths are dropped"
+            "the ID wins over its legacy title, unknown or non-whole widths are dropped, \
+             and only -1 means automatic sizing"
         );
         assert!(config.radio_column_widths.is_empty());
 

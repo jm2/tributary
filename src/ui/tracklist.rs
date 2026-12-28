@@ -885,12 +885,7 @@ impl ColumnWidths {
                 .defaults
                 .iter()
                 .map(|(id, built)| {
-                    let width = saved(id).map_or(*built, |width| {
-                        width.clamp(
-                            *super::preferences::COLUMN_WIDTHS.start(),
-                            *super::preferences::COLUMN_WIDTHS.end(),
-                        )
-                    });
+                    let width = saved(id).map_or(*built, super::preferences::bounded_column_width);
                     (id.clone(), width)
                 })
                 .collect()
@@ -1040,12 +1035,11 @@ impl ColumnWidths {
         } else {
             &mut config.column_widths
         };
+        // A double-click on the column's edge sets -1, automatic sizing,
+        // which is saved as it is rather than as the narrowest width.
         widths.insert(
             id.to_string(),
-            width.clamp(
-                *super::preferences::COLUMN_WIDTHS.start(),
-                *super::preferences::COLUMN_WIDTHS.end(),
-            ),
+            super::preferences::bounded_column_width(width),
         );
         drop(config);
         store.saves.schedule();
@@ -2408,6 +2402,22 @@ pub mod widget_tests {
         assert_eq!(width("Artist"), 120, "and the radio one");
         radio.set(false);
         crate::ui::radio::apply_radio_columns(&view, false);
+
+        // A double-click on a column's edge sizes it to its content (GTK
+        // sets -1). That is saved as automatic sizing, never as the
+        // narrowest width, and comes back after the radio views.
+        column(&view, "Composer").set_fixed_width(-1);
+        assert_eq!(
+            config.borrow().column_widths.get("Composer"),
+            Some(&crate::ui::preferences::AUTOMATIC_COLUMN_WIDTH)
+        );
+        radio.set(true);
+        crate::ui::radio::apply_radio_columns(&view, true);
+        radio.set(false);
+        crate::ui::radio::apply_radio_columns(&view, false);
+        assert_eq!(width("Composer"), -1, "automatic sizing comes back");
+        column(&view, "Composer").set_fixed_width(140);
+        assert_eq!(config.borrow().column_widths.get("Composer"), Some(&140));
 
         // Two-line rows: Title takes its text's width and nothing is saved.
         widths.set_compact(true);
