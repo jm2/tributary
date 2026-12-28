@@ -34,7 +34,7 @@ TAG_PATTERN = re.compile(r"^v\d+\.\d+\.\d+$")
 DIR_ITEM = re.compile(r"(?P<indent> +)- type: dir\n")
 
 
-def dir_sources(manifest: str) -> list[tuple[int, int, str]]:
+def find_dir_sources(manifest: str) -> list[tuple[int, int, str]]:
     """Find each working-tree source as (start, end, indent).
 
     A source runs from its `- type: dir` line to the line before the next
@@ -84,7 +84,7 @@ def git(*args: str) -> str:
 
 def pinned_manifest(manifest: str, tag: str, commit: str) -> str:
     """Return `manifest` with its single `type: dir` source pinned to git."""
-    matches = dir_sources(manifest)
+    matches = find_dir_sources(manifest)
     if len(matches) != 1:
         raise ValueError(f"expected exactly one `type: dir` source, found {len(matches)}")
     start, end, indent = matches[0]
