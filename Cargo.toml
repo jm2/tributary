@@ -143,7 +143,7 @@ block2 = { version = "0.6.2", default-features = false, features = ["alloc"] }
 objc2-core-audio = { version = "0.3.2", default-features = false, features = ["AudioHardware", "block2", "dispatch2", "objc2"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-zbus-secret-service-keyring-store = { version = "1", default-features = false, features = ["crypto-rust"] }
+zbus-secret-service-keyring-store = { version = "2", default-features = false, features = ["crypto-rust", "rt-default"] }
 
 # src/android.rs: the Java VM, and the certificate verifier reqwest uses.
 [target.'cfg(target_os = "android")'.dependencies]
