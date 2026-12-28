@@ -30,7 +30,6 @@ use std::future::Future;
 use std::sync::Arc;
 
 use tracing::warn;
-use url::Url;
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::architecture::SourceId;
@@ -140,10 +139,6 @@ impl ServerEndpoint {
     /// fragment.
     pub fn url(&self) -> &str {
         &self.canonical_url
-    }
-
-    fn parsed(&self) -> Option<Url> {
-        Url::parse(&self.canonical_url).ok()
     }
 }
 
@@ -353,14 +348,14 @@ fn decode_for(
     Ok(credential)
 }
 
+/// The endpoint's URL is already canonical, so it is checked in that spelling:
+/// canonicalizing it again would turn the `/base/` of a server saved as
+/// `/base//` into `/base`, the owner of a different source ID.
 fn ensure_identity(
     source_id: SourceId,
     endpoint: &ServerEndpoint,
 ) -> Result<(), ServerCredentialError> {
-    let url = endpoint
-        .parsed()
-        .ok_or(ServerCredentialError::InvalidData)?;
-    if source_id.is_valid_persisted_remote_for(endpoint.kind.backend(), &url) {
+    if source_id.is_valid_persisted_remote_for_canonical(endpoint.kind.backend(), endpoint.url()) {
         Ok(())
     } else {
         Err(ServerCredentialError::InvalidData)
@@ -1112,6 +1107,37 @@ mod tests {
             let rendered = format!("{error:?} {error}");
             assert!(!rendered.contains(PASSWORD) && !rendered.contains("music"));
         }
+    }
+
+    /// A saved server whose URL ends in `//` owns the source ID of that
+    /// spelling, so its remembered credential saves and loads through the
+    /// identity check; the `/base` server, a different source, can't claim it.
+    #[test]
+    fn a_server_saved_with_a_doubled_trailing_slash_can_remember_its_password() {
+        let url = "https://music.example.test/base//";
+        let own = SourceId::remote("subsonic", &url::Url::parse(url).expect("URL"))
+            .expect("endpoint owner");
+        let endpoint = ServerEndpoint::new("subsonic", url).expect("endpoint");
+        let credential =
+            RememberedCredential::new(endpoint, secret(ServerKind::Subsonic)).expect("credential");
+
+        let encoded = encode_for(own, &credential).expect("its owner saves it");
+        assert_eq!(decode_for(own, &encoded), Ok(credential.clone()));
+
+        let single = SourceId::remote(
+            "subsonic",
+            &url::Url::parse("https://music.example.test/base").expect("URL"),
+        )
+        .expect("other owner");
+        assert_ne!(single, own);
+        assert_eq!(
+            encode_for(single, &credential).map(|_| ()),
+            Err(ServerCredentialError::InvalidData)
+        );
+        assert_eq!(
+            decode_for(single, &encoded),
+            Err(ServerCredentialError::InvalidData)
+        );
     }
 
     #[test]

@@ -67,6 +67,14 @@ impl SourceId {
 
     /// Stable identity for an unsaved remote endpoint or legacy saved row.
     pub fn remote(backend: &str, base_url: &Url) -> Result<Self, IdentityError> {
+        Self::remote_from_canonical(backend, &canonical_remote_base_url(base_url)?)
+    }
+
+    /// [`Self::remote`] for an endpoint already in its canonical spelling, as
+    /// [`canonical_remote_base_url`] returned it. The spelling is hashed as
+    /// is: canonicalizing it again could change it, because `/base//` is
+    /// spelled `/base/`, and `/base/` is spelled `/base`.
+    fn remote_from_canonical(backend: &str, canonical: &str) -> Result<Self, IdentityError> {
         if backend.is_empty()
             || !backend
                 .bytes()
@@ -74,7 +82,6 @@ impl SourceId {
         {
             return Err(IdentityError::Source);
         }
-        let canonical = canonical_remote_base_url(base_url)?;
         let input = format!("remote:{backend}:{canonical}");
         Ok(Self::deterministic(input.as_bytes()))
     }
@@ -112,7 +119,16 @@ impl SourceId {
     /// prevents a crafted file from impersonating another remote, a built-in
     /// source, or a removable filesystem.
     pub fn is_valid_persisted_remote_for(self, backend: &str, base_url: &Url) -> bool {
-        let Ok(deterministic) = Self::remote(backend, base_url) else {
+        canonical_remote_base_url(base_url).is_ok_and(|canonical| {
+            self.is_valid_persisted_remote_for_canonical(backend, &canonical)
+        })
+    }
+
+    /// [`Self::is_valid_persisted_remote_for`] for an endpoint already in its
+    /// canonical spelling, such as the one a remembered credential stores. See
+    /// [`Self::remote_from_canonical`].
+    pub fn is_valid_persisted_remote_for_canonical(self, backend: &str, canonical: &str) -> bool {
+        let Ok(deterministic) = Self::remote_from_canonical(backend, canonical) else {
             return false;
         };
         if self.0.get_variant() != Variant::RFC4122 {
@@ -582,6 +598,46 @@ mod tests {
             !SourceId::from_uuid(Uuid::from_u128(0x0000_0000_0000_1000_8000_0000_0000_0001))
                 .is_valid_persisted_remote_for("subsonic", &endpoint)
         );
+    }
+
+    /// The canonical-spelling check hashes the spelling it is given, so an
+    /// endpoint whose canonical form ends in `/` keeps its own owner.
+    #[test]
+    fn a_canonical_spelling_keeps_the_owner_of_the_url_it_came_from() {
+        for url in [
+            "https://music.example.test/base",
+            "https://music.example.test/base/",
+            "https://music.example.test/base//",
+            "https://music.example.test/base///",
+            "https://music.example.test",
+        ] {
+            let parsed = Url::parse(url).expect("URL");
+            let owner = SourceId::remote("subsonic", &parsed).expect("owner");
+            let canonical = canonical_remote_base_url(&parsed).expect("canonical");
+            assert!(
+                owner.is_valid_persisted_remote_for_canonical("subsonic", &canonical),
+                "{url}"
+            );
+            assert!(
+                !owner.is_valid_persisted_remote_for_canonical("plex", &canonical),
+                "{url}"
+            );
+            assert!(
+                SourceId::random().is_valid_persisted_remote_for_canonical("subsonic", &canonical),
+                "{url}"
+            );
+        }
+        let doubled = SourceId::remote(
+            "subsonic",
+            &Url::parse("https://music.example.test/base//").expect("URL"),
+        )
+        .expect("owner");
+        assert!(!doubled.is_valid_persisted_remote_for_canonical(
+            "subsonic",
+            "https://music.example.test/base"
+        ));
+        assert!(!SourceId::local()
+            .is_valid_persisted_remote_for_canonical("subsonic", "https://music.example.test/"));
     }
 
     #[test]
