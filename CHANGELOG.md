@@ -62,6 +62,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Desktop message bus on Linux** — Tributary no longer loses its connection to the desktop's
   message bus, which the tray icon and the system keyring use, when another program sends it a
   malformed message. Updated the D-Bus library to fix this published flaw (RUSTSEC-2026-0724).
+  Last.fm sign-ins and passwords saved in the keyring before the update stay readable.
 
 ## [0.8.0] — 2026-12-24
 
