@@ -78,13 +78,17 @@ What ships:
   authority and refuses a quarantined row before touching the filesystem.
   Track rows in the UI carry a `file://` URI built from the exact path, which
   `url` percent-encodes byte for byte, so tag writes, Properties, drag to a
-  file manager, the folder browser and Copy to Device get the exact path back
-  from it. Copy to Device reads from the exact path and builds device names
-  from tags as Unicode text, which FAT and exFAT store as valid UTF-16; a
-  quarantined track counts as unavailable. Download writes files named from
-  server metadata, which are always Unicode, and needs no change. Rhythmbox
-  migration matches a location only against a track whose exact native path
-  is that text.
+  file manager, the folder browser and Copy to Device of selected tracks get
+  the exact path back from it. On Windows a name with an unpaired surrogate
+  has no `file://` URI, so its row carries none and those actions treat the
+  track as unavailable: Copy to Device of selected tracks counts it in the
+  failures. Copy to Device of a whole playlist reads each track's exact native
+  path from the database, not the row, so it copies such a track too. Both
+  build device names from tags as Unicode text, which FAT and exFAT store as
+  valid UTF-16; a quarantined track counts as unavailable. Download writes
+  files named from server metadata, which are always Unicode, and needs no
+  change. Rhythmbox migration matches a location only against a track whose
+  exact native path is that text.
 
 Where it departs from the contract, and why:
 
@@ -116,10 +120,20 @@ Not done:
 - `playlist_entries.match_native_path` (§4.1, §6.3.1). An imported entry whose
   path is not valid UTF-8 and matches no track keeps only its title, artist,
   album and duration for later relinking, and stored path text that contains
-  U+FFFD is never used as path evidence.
+  U+FFFD is never used as path evidence. Stored text can't tell a lossy legacy
+  rendering from a real name that contains U+FFFD, so the second loses its
+  link too: an XSPF entry for such a file, imported before the file is indexed
+  and with no title or artist to match, stays unlinked once it is indexed. It
+  stays listed, and importing the playlist again after the scan links it. On
+  `main` it linked by display text, which could also pick the wrong file. The
+  column, holding the native key that legacy rows never have, fixes both.
 - Rhythmbox import still refuses a location that is not valid UTF-8 (§10).
 - A dedicated "file not identified" reason for a quarantined track's playlist
   rows; they use the missing-track reason.
+- On Windows, a track whose name has an unpaired surrogate gets no row URI, so
+  the row-based actions above (tag writes, Properties, drag, the folder
+  browser, Copy to Device of selected tracks) cannot reach it. Carrying the
+  native path on the row apart from its URI would fix this.
 - The Windows and macOS code paths are compiled only by CI, and the Windows
   codec is tested through its pure UTF-16 helpers.
 
