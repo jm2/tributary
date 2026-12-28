@@ -191,6 +191,12 @@ pub struct TraySetup {
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub images: Vec<IconImage>,
     pub requests: async_channel::Sender<TrayRequest>,
+    /// Told whether an icon that started still shows, each time that may
+    /// have changed. Only the Windows notification area, which can refuse
+    /// the icon again when Explorer restarts, sends anything; an icon that
+    /// was never reported gone shows.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub shown: async_channel::Sender<bool>,
 }
 
 /// A shown icon. Dropping it removes the icon.

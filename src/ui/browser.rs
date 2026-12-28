@@ -4068,6 +4068,7 @@ mod tests {
                 crate::ui::background::widget_tests::closing_quits_with_the_tray_off();
                 crate::ui::background::widget_tests::a_desktop_without_a_tray_never_strands_the_window();
                 crate::ui::background::widget_tests::a_refused_icon_is_reported_and_closing_quits();
+                crate::ui::background::widget_tests::a_dropped_icon_brings_the_window_back_until_it_returns();
                 crate::ui::background::widget_tests::the_preferences_switch_drives_the_tray();
                 crate::ui::background::widget_tests::bundled_icons_convert_to_argb_rows();
                 crate::ui::header_bar::widget_tests::play_button_tooltip_follows_state();

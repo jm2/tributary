@@ -82,8 +82,8 @@ impl ksni::Tray for SniTray {
             .collect()
     }
 
-    /// The watcher monitor reports the watcher leaving; keep the service, so
-    /// it registers again when the watcher returns.
+    /// The watcher monitor reports the watcher or its last host leaving,
+    /// which drops this icon; until then, keep the service.
     fn tray_unavailable(&self, _reason: ksni::Error) -> bool {
         true
     }

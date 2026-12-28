@@ -247,6 +247,9 @@ struct Inner {
     host: Cell<Option<bool>>,
     watching_host: Cell<bool>,
     icon: RefCell<Option<Box<dyn TrayIcon>>>,
+    /// Whether `icon` is in the tray. A backend can lose a started icon
+    /// (Explorer restarting refuses it) and get it back.
+    icon_showing: Cell<bool>,
     starting: Cell<bool>,
     /// The last start failed; cleared when the setting or the host changes.
     start_failed: Cell<bool>,
@@ -287,6 +290,7 @@ impl Background {
             host: Cell::new(None),
             watching_host: Cell::new(false),
             icon: RefCell::new(None),
+            icon_showing: Cell::new(false),
             starting: Cell::new(false),
             start_failed: Cell::new(false),
             generation: Cell::new(0),
@@ -333,7 +337,7 @@ impl Background {
 
     /// Whether the icon shows, so closing the window would hide it.
     pub fn tray_shown(&self) -> bool {
-        self.0.icon.borrow().is_some()
+        self.0.icon.borrow().is_some() && self.0.icon_showing.get()
     }
 
     /// Whether the setting is on.
@@ -344,10 +348,12 @@ impl Background {
 
     /// The Preferences switch's state.
     pub fn row_state(&self) -> RowState {
+        // An icon the tray refused again is reported like a failed start.
+        let lost = self.0.icon.borrow().is_some() && !self.0.icon_showing.get();
         row_state(
             self.0.enabled.get(),
             self.0.host.get(),
-            self.0.start_failed.get(),
+            self.0.start_failed.get() || lost,
         )
     }
 
@@ -420,7 +426,9 @@ impl Background {
             self.remove_icon();
             return;
         }
-        if self.tray_shown() || self.0.starting.get() || self.0.start_failed.get() {
+        // An icon that exists but is not showing is the backend's to bring
+        // back; starting another would add a second.
+        if self.0.icon.borrow().is_some() || self.0.starting.get() || self.0.start_failed.get() {
             return;
         }
         self.start_icon();
@@ -429,11 +437,13 @@ impl Background {
     fn start_icon(&self) {
         self.0.starting.set(true);
         let generation = self.0.generation.get();
+        let (shown, shown_changes) = async_channel::unbounded();
         let setup = TraySetup {
             labels: self.0.labels.clone(),
             state: self.tray_state(),
             images: self.0.images.clone(),
             requests: self.0.requests.clone(),
+            shown,
         };
         let started = self.0.backend.start(setup);
         let weak = self.downgrade();
@@ -456,6 +466,8 @@ impl Background {
                     // The window may have shown or hidden meanwhile.
                     icon.update(background.tray_state());
                     *background.0.icon.borrow_mut() = Some(icon);
+                    background.0.icon_showing.set(true);
+                    background.follow_icon(generation, shown_changes);
                 }
                 Err(error) => {
                     warn!(%error, "Could not show the tray icon; closing the window quits");
@@ -464,6 +476,46 @@ impl Background {
             }
             background.status_changed();
         });
+    }
+
+    /// Follow whether the icon started at `generation` still shows, until
+    /// it goes away.
+    fn follow_icon(&self, generation: u64, changes: async_channel::Receiver<bool>) {
+        let weak = self.downgrade();
+        glib::spawn_future_local(async move {
+            // Ends when the icon is dropped, which drops its sender.
+            while let Ok(showing) = changes.recv().await {
+                let Some(background) = upgrade(&weak) else {
+                    return;
+                };
+                if background.0.generation.get() != generation {
+                    return;
+                }
+                background.icon_showing_changed(showing);
+            }
+        });
+    }
+
+    fn icon_showing_changed(&self, showing: bool) {
+        if self.0.icon_showing.replace(showing) == showing {
+            return;
+        }
+        if showing {
+            info!("Tray icon shown again");
+        } else {
+            warn!("The tray dropped the icon; closing the window quits until it is back");
+            // Nothing could bring a hidden window back now.
+            self.show_hidden_window();
+        }
+        self.status_changed();
+    }
+
+    fn show_hidden_window(&self) {
+        if let Some(window) = self.window() {
+            if !window.is_visible() && !self.0.quitting.get() {
+                self.show_window(None);
+            }
+        }
     }
 
     fn remove_icon(&self) {
@@ -475,12 +527,9 @@ impl Background {
             info!("Tray icon removed");
         }
         drop(icon);
+        self.0.icon_showing.set(false);
         // Nothing could bring a hidden window back now.
-        if let Some(window) = self.window() {
-            if !window.is_visible() && !self.0.quitting.get() {
-                self.show_window(None);
-            }
-        }
+        self.show_hidden_window();
     }
 
     fn window(&self) -> Option<gtk::Window> {
@@ -787,6 +836,8 @@ pub mod widget_tests {
         updates: Vec<TrayState>,
         removed: usize,
         report: Option<Box<dyn FnMut(bool)>>,
+        /// The last started icon's `TraySetup::shown`.
+        shown: Option<async_channel::Sender<bool>>,
         fail_start: bool,
         played: usize,
         previous: usize,
@@ -826,6 +877,7 @@ pub mod widget_tests {
             let result: Result<Box<dyn TrayIcon>, StartError> = if log.fail_start {
                 Err(StartError("refused".to_owned()))
             } else {
+                log.shown = Some(setup.shown);
                 Ok(Box::new(FakeIcon(self.0.clone())))
             };
             Box::pin(std::future::ready(result))
@@ -1104,6 +1156,63 @@ pub mod widget_tests {
         settle();
         assert_eq!(shutdowns.get(), 1);
         window.destroy();
+    }
+
+    /// An icon the tray drops after it started (Explorer restarting and
+    /// refusing it again) stops counting as shown: a hidden window comes
+    /// back, Preferences says the icon couldn't be shown, and closing quits.
+    /// When the tray takes it back, closing hides again; no second icon is
+    /// started meanwhile.
+    pub fn a_dropped_icon_brings_the_window_back_until_it_returns() {
+        let fixture = fixture(true);
+        let Fixture {
+            window,
+            background,
+            log,
+            shutdowns,
+            ..
+        } = &fixture;
+        report_host(log, true);
+        assert!(background.tray_shown());
+        window.close();
+        settle();
+        assert!(!window.is_visible());
+
+        let shown = log.borrow().shown.clone().expect("the icon started");
+        shown.try_send(false).expect("Background follows the icon");
+        settle();
+        assert!(!background.tray_shown());
+        assert!(window.is_visible(), "the window comes back with no icon");
+        assert!(!background.holds_application());
+        assert_eq!(
+            background.row_state().subtitle_key,
+            "preferences.tray_failed"
+        );
+        background.set_playing(true);
+        assert_eq!(log.borrow().starts, 1, "no second icon");
+
+        shown.try_send(true).expect("Background follows the icon");
+        settle();
+        assert!(background.tray_shown());
+        assert_ne!(
+            background.row_state().subtitle_key,
+            "preferences.tray_failed"
+        );
+        window.close();
+        settle();
+        assert!(!window.is_visible(), "closing hides again");
+
+        // Once the icon is gone, a late report from it changes nothing.
+        background.set_enabled(false);
+        assert!(window.is_visible());
+        let _ = shown.try_send(true);
+        settle();
+        assert!(!background.tray_shown());
+        window.close();
+        settle();
+        assert_eq!(shutdowns.get(), 1);
+        window.destroy();
+        tests::reset_quit_request();
     }
 
     /// The switch is saved, turns the icon on and off, and says when no tray

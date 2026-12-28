@@ -79,12 +79,17 @@ libappindicator / libayatana-appindicator, which would pull GTK 3 into a GTK 4 p
   and Tributary sets it as the window's startup ID before presenting it, so Wayland compositors
   raise the window. ksni waits up to 20 ms for a token that a host sends just after the click,
   as KDE can. Tokens over 256 bytes or with non-printable characters are dropped.
-- **Is there a tray?** Tributary watches for an owner of `org.kde.StatusNotifierWatcher`
-  (`NameHasOwner`, then `NameOwnerChanged`). The watch starts only once the switch is on or
-  Preferences is opened. Without a watcher, the switch can't be turned on, and its subtitle says
-  the desktop doesn't show tray icons and suggests the AppIndicator extension for GNOME. If a
-  watcher appears later (an extension is enabled, a panel restarts) the icon is shown without a
-  restart. If it goes away, the icon is dropped and a hidden window is shown.
+- **Is there a tray?** A tray needs both an owner of `org.kde.StatusNotifierWatcher` and a host
+  registered with it: the watcher only collects icons, and the host, often a separate process
+  such as the panel, shows them. Tributary follows both: `NameOwnerChanged` for the watcher, and
+  its `StatusNotifierHostRegistered` and `StatusNotifierHostUnregistered` signals, each of which
+  only prompts it to ask again (`NameHasOwner`, then `IsStatusNotifierHostRegistered`, read
+  uncached as ksni does). The watch starts only once the switch is on or Preferences is opened.
+  Without a tray, the switch can't be turned on, and its subtitle says the desktop doesn't show
+  tray icons and suggests the AppIndicator extension for GNOME. If a tray appears later (an
+  extension is enabled, a panel restarts, or the panel starts after Tributary at login) the icon
+  is shown without a restart. If it goes away, even while the watcher stays, the icon is dropped
+  and a hidden window is shown.
 - **Runtime.** ksni is built with its `zruntime` feature, and the watcher monitor with zbus's
   `default-rt`: zbus's own runtime, [zruntime], the one the Secret Service keyring uses too. Every
   D-Bus user is on zbus 6.9 or later, which fixes RUSTSEC-2026-0724 (a message with an unknown
@@ -104,7 +109,8 @@ popup menu's modal loop never stalls the GTK main loop. The icon is the one embe
 - `NOTIFYICON_VERSION_4`: a left click or Enter on the focused icon shows or hides the window; a
   right click or the menu key opens the menu at the pointer, or at the icon when opened from the
   keyboard.
-- When Explorer restarts it broadcasts `TaskbarCreated`; the icon is added again.
+- When Explorer restarts it broadcasts `TaskbarCreated`; the icon is added again. If that add
+  fails, the window is told at once and the add is retried (see Failure modes).
 - Menu labels escape `&` so a translation can't create a stray mnemonic.
 - Windows decides where new icons go; it usually puts them in the overflow menu by the clock
   until the user drags them out.
@@ -129,10 +135,11 @@ There's no switch: Android already keeps Tributary playing in the background, an
 
 | Situation | What happens |
 |-----------|--------------|
-| No `StatusNotifierWatcher` (stock GNOME) | The switch is insensitive with an explanation; closing quits. |
-| The watcher appears later | The icon is shown; closing then hides. |
-| The watcher goes away while hidden | The icon is dropped and the window is shown. |
+| No `StatusNotifierWatcher` (stock GNOME), or a watcher with no host | The switch is insensitive with an explanation; closing quits. |
+| The watcher or its host appears later | The icon is shown; closing then hides. |
+| The watcher, or its last host, goes away while hidden | The icon is dropped and the window is shown. |
 | The watcher rejects the item, or Explorer refuses the icon | Logged; the subtitle says the icon couldn't be shown; closing quits. Turning the switch off and on, or a host change, tries again. |
+| Explorer restarts and refuses the icon it had | The icon stops counting as shown at once: a hidden window is shown, the subtitle says the icon couldn't be shown, and closing quits. The add is retried every 2 s, five times, and again at the next Explorer restart; once it succeeds, closing hides again. |
 | The session bus can't be reached | Treated as no watcher. |
 | The switch is turned off while hidden | Can't happen from Preferences, which needs the window; if the icon goes for any reason the window is shown. |
 | A quit while the window is hidden | The normal shutdown runs on the hidden window, then the process exits. |

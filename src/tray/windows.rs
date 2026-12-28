@@ -4,7 +4,9 @@
 //! message loop, so the popup menu's modal loop never stalls the GTK main
 //! loop. A left click (or Enter on the focused icon) shows or hides the
 //! window; a right click (or the menu key) opens the menu. When Explorer
-//! restarts, it broadcasts `TaskbarCreated` and the icon is added again.
+//! restarts, it broadcasts `TaskbarCreated` and the icon is added again. If
+//! that fails, the window is told the icon is gone, so it never hides with
+//! nothing to bring it back, and the add is retried a few times.
 
 use std::cell::Cell;
 use std::sync::{mpsc, Arc, Mutex, PoisonError};
@@ -20,12 +22,12 @@ use windows_sys::Win32::UI::Shell::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyMenu,
     DestroyWindow, DispatchMessageW, EndMenu, GetMessageW, GetSystemMetrics, GetWindowLongPtrW,
-    LoadIconW, LoadImageW, PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW,
-    SetForegroundWindow, SetWindowLongPtrW, TrackPopupMenuEx, TranslateMessage, UnregisterClassW,
-    CREATESTRUCTW, GWLP_USERDATA, HICON, IDI_APPLICATION, IMAGE_ICON, LR_DEFAULTCOLOR,
-    MF_SEPARATOR, MF_STRING, MSG, SM_CXSMICON, SM_CYSMICON, TPM_BOTTOMALIGN, TPM_NONOTIFY,
-    TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP, WM_CLOSE, WM_CONTEXTMENU, WM_NCCREATE, WM_NULL,
-    WNDCLASSEXW, WS_OVERLAPPED,
+    KillTimer, LoadIconW, LoadImageW, PostMessageW, PostQuitMessage, RegisterClassExW,
+    RegisterWindowMessageW, SetForegroundWindow, SetTimer, SetWindowLongPtrW, TrackPopupMenuEx,
+    TranslateMessage, UnregisterClassW, CREATESTRUCTW, GWLP_USERDATA, HICON, IDI_APPLICATION,
+    IMAGE_ICON, LR_DEFAULTCOLOR, MF_SEPARATOR, MF_STRING, MSG, SM_CXSMICON, SM_CYSMICON,
+    TPM_BOTTOMALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP, WM_CLOSE,
+    WM_CONTEXTMENU, WM_NCCREATE, WM_NULL, WM_TIMER, WNDCLASSEXW, WS_OVERLAPPED,
 };
 
 use super::{
@@ -42,6 +44,13 @@ const APP_ICON_RESOURCE: usize = 1;
 const CLASS_NAME: &str = "TributaryTrayWindow";
 /// How long dropping the icon waits for its thread to remove it.
 const REMOVE_TIMEOUT: Duration = Duration::from_secs(2);
+/// The timer that retries adding the icon after Explorer refused it.
+const RETRY_TIMER: usize = 1;
+/// How far apart those retries are, in milliseconds.
+const RETRY_INTERVAL_MS: u32 = 2_000;
+/// How many retries follow one refusal. A later `TaskbarCreated` starts
+/// over.
+const MAX_RETRIES: u32 = 5;
 
 /// What the menu shows, shared with the GTK thread.
 struct Shared {
@@ -56,6 +65,10 @@ struct Shared {
 struct WindowData {
     shared: Arc<Mutex<Shared>>,
     requests: async_channel::Sender<TrayRequest>,
+    /// Told whether the icon shows after Explorer restarts.
+    shown: async_channel::Sender<bool>,
+    /// Retries left after Explorer refused the icon.
+    retries_left: Cell<u32>,
     taskbar_created: u32,
     icon: HICON,
     /// Whether `icon` came from `LoadImageW` and must be destroyed.
@@ -102,10 +115,11 @@ pub(super) fn start(setup: TraySetup) -> Result<Box<dyn TrayIcon>, StartError> {
     let (done_tx, done_rx) = mpsc::sync_channel(1);
     let thread_shared = shared.clone();
     let requests = setup.requests;
+    let shown = setup.shown;
     std::thread::Builder::new()
         .name("tributary-tray".to_owned())
         .spawn(move || {
-            run(thread_shared, requests, &ready_tx);
+            run(thread_shared, requests, shown, &ready_tx);
             let _ = done_tx.send(());
         })
         .map_err(|error| StartError(error.to_string()))?;
@@ -166,6 +180,54 @@ fn remove_icon(window: HWND, data: &WindowData) {
         let notify = notify_data(window, data);
         // SAFETY: `notify` names the icon `add_icon` added.
         unsafe { Shell_NotifyIconW(NIM_DELETE, &raw const notify) };
+    }
+}
+
+/// Tell the window whether the icon shows.
+fn report_shown(data: &WindowData, shown: bool) {
+    if data.shown.try_send(shown).is_err() {
+        debug!(shown, "Tray icon state after the window stopped listening");
+    }
+}
+
+/// Add the icon again after Explorer restarted, and report the outcome. A
+/// refusal is reported at once, so the window is not hidden meanwhile, and
+/// starts the retry timer.
+fn re_add_icon(window: HWND, data: &WindowData) {
+    data.added.set(false);
+    if add_icon(window, data) {
+        data.retries_left.set(0);
+        // SAFETY: stops this window's own timer, if it runs; a no-op if not.
+        unsafe { KillTimer(window, RETRY_TIMER) };
+        report_shown(data, true);
+        return;
+    }
+    warn!("The notification area refused the tray icon after Explorer restarted; retrying");
+    report_shown(data, false);
+    data.retries_left.set(MAX_RETRIES);
+    // SAFETY: a timer on this thread's own window, replacing any running
+    // one; WM_TIMER below handles it.
+    if unsafe { SetTimer(window, RETRY_TIMER, RETRY_INTERVAL_MS, None) } == 0 {
+        warn!("Could not schedule another try at the tray icon");
+        data.retries_left.set(0);
+    }
+}
+
+/// One retry from the timer `re_add_icon` started.
+fn retry_icon(window: HWND, data: &WindowData) {
+    let left = data.retries_left.get();
+    let added = left > 0 && add_icon(window, data);
+    if added || left <= 1 {
+        data.retries_left.set(0);
+        // SAFETY: stops this window's own timer.
+        unsafe { KillTimer(window, RETRY_TIMER) };
+    } else {
+        data.retries_left.set(left - 1);
+    }
+    if added {
+        report_shown(data, true);
+    } else if left == 1 {
+        warn!("The notification area kept refusing the tray icon; closing the window quits");
     }
 }
 
@@ -255,11 +317,17 @@ unsafe extern "system" fn window_proc(
                 }
                 return 0;
             }
+            WM_TIMER if wparam == RETRY_TIMER => {
+                retry_icon(window, data);
+                return 0;
+            }
             WM_CLOSE => {
-                // SAFETY: ends a menu this thread may be tracking; a no-op
-                // otherwise. `run` destroys the window once its loop ends.
+                // SAFETY: ends a menu this thread may be tracking, and the
+                // retry timer, if either runs; no-ops otherwise. `run`
+                // destroys the window once its loop ends.
                 unsafe {
                     EndMenu();
+                    KillTimer(window, RETRY_TIMER);
                     remove_icon(window, data);
                     PostQuitMessage(0);
                 }
@@ -267,8 +335,7 @@ unsafe extern "system" fn window_proc(
             }
             _ if message == data.taskbar_created && data.taskbar_created != 0 => {
                 // Explorer restarted, and forgot every icon.
-                data.added.set(false);
-                add_icon(window, data);
+                re_add_icon(window, data);
                 return 0;
             }
             _ => {}
@@ -303,6 +370,7 @@ fn load_icon(instance: HINSTANCE) -> (HICON, bool) {
 fn run(
     shared: Arc<Mutex<Shared>>,
     requests: async_channel::Sender<TrayRequest>,
+    shown: async_channel::Sender<bool>,
     ready: &mpsc::SyncSender<Result<usize, StartError>>,
 ) {
     let class_name = wide(CLASS_NAME);
@@ -323,6 +391,8 @@ fn run(
         let data = Box::into_raw(Box::new(WindowData {
             shared,
             requests,
+            shown,
+            retries_left: Cell::new(0),
             taskbar_created,
             icon,
             owns_icon,
