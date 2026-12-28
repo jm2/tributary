@@ -111,9 +111,19 @@ handling, and the station stays saved.
   treated as streams. Probing every station URL would mean an extra request, and buffering a
   stream's first bytes, on every play. If GStreamer can't play such a link, the user can save
   the stream URL from the playlist instead.
-- **The local-network check reads only the URL.** It doesn't resolve DNS, so a public name that
-  resolves to a private address isn't caught. The rule exists so that a playlist can't redirect
-  playback silently. It isn't a network boundary: the user can always add a LAN station directly.
+- **The local-network check reads only the URL.** It isn't a network boundary: the user can
+  always add a LAN station directly. It doesn't resolve DNS, and it checks only the playlist's
+  entry, so a public playlist can still reach a local address through:
+  - a public name whose DNS answer is a private address, or which changes its answer after the
+    check (DNS rebinding);
+  - a redirect served by the chosen stream when playback opens it;
+  - the variant and segment URLs of an HLS stream.
+
+  The address a stream finally connects to is chosen by whichever output opens it: GStreamer here,
+  or the MPD daemon or Chromecast receiver, which open the URL themselves on their own network.
+  Enforcing the rule there would mean relaying every stream through Tributary. A lookup before
+  accepting the entry would still miss redirects, rebinding and HLS, so the check stays literal
+  and this limit is stated instead.
 - **ASX:** only `<entry><ref href>` is read. `<entryref>` (nested ASX) and `<repeat>` are ignored.
 - **No new dependencies.** The XML formats reuse quick-xml, which is already used for XSPF import.
 
