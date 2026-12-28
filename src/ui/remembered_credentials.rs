@@ -364,10 +364,15 @@ fn forget_message(
 /// Delete whatever an earlier session remembered for `source_id`, because the
 /// user just signed in to it without asking to remember. Queued now, so it
 /// runs before anything this sign-in may save.
+///
+/// This counts as a forget: a sign-in still running from before, whose
+/// request may reach the keyring queue after this deletion, must not save
+/// what the user has just declined. A sink taken afterwards is unaffected.
 pub fn discard(ui: &ServerCredentialsUi, source_id: SourceId) {
     if !ui.supported() {
         return;
     }
+    ui.note_forget(source_id);
     let deleted = ui.service.delete(source_id);
     glib::MainContext::ref_thread_default().spawn_local(async move {
         if deleted.await.is_err() {
@@ -581,8 +586,10 @@ pub fn remember_after<T>(result: BackendResult<T>, remember: impl FnOnce()) -> B
 mod tests {
     use std::sync::Arc;
 
+    use gtk::glib;
+
     use super::{
-        admits_save, forget_message, rejects_remembered_credentials, remembered_endpoint,
+        admits_save, discard, forget_message, rejects_remembered_credentials, remembered_endpoint,
         retire_rejected, sign_in_plan, ForgetReason, RememberOffer, ServerCredentialsUi,
         SignInPlan,
     };
@@ -777,6 +784,37 @@ mod tests {
             .sink(true, source_id, "Home", "subsonic", URL)
             .expect("sink");
         assert!(!ui.forgotten_since(source_id, after.forgets));
+    }
+
+    #[test]
+    fn signing_in_again_unticked_outranks_an_earlier_sign_in_still_running() {
+        let runtime = runtime();
+        let ui = ui(&runtime, true);
+        let source_id = SourceId::random();
+        let other = SourceId::random();
+        let earlier = ui
+            .sink(true, source_id, "Home", "subsonic", URL)
+            .expect("sink");
+        let unrelated = ui
+            .sink(true, other, "Other", "subsonic", URL)
+            .expect("sink");
+
+        glib::MainContext::new()
+            .with_thread_default(|| discard(&ui, source_id))
+            .expect("a fresh main context always acquires");
+
+        assert!(
+            ui.forgotten_since(source_id, earlier.forgets),
+            "a request from before the unticked sign-in is not saved"
+        );
+        assert!(!ui.forgotten_since(other, unrelated.forgets));
+        let current = ui
+            .sink(true, source_id, "Home", "subsonic", URL)
+            .expect("sink");
+        assert!(
+            !ui.forgotten_since(source_id, current.forgets),
+            "a ticked sign-in after the discard still saves"
+        );
     }
 
     #[test]
