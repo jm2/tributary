@@ -33,8 +33,10 @@ TAG_PATTERN = re.compile(r"^v\d+\.\d+\.\d+$")
 
 # The working-tree source: from its list item to the line before the next
 # source (`- cargo-sources.json`), at the indentation the manifest uses.
+# Comment lines match only the second alternative, so a manifest without a
+# following source fails in linear time instead of backtracking.
 DIR_SOURCE = re.compile(
-    r"^(?P<indent>[ ]+)- type: dir\n(?:(?P=indent)[ ].*\n|[ ]*#.*\n)*?(?=(?P=indent)- )",
+    r"^(?P<indent>[ ]+)- type: dir\n(?:(?P=indent)[ ](?![ ]*#).*\n|[ ]*#.*\n)*?(?=(?P=indent)- )",
     re.MULTILINE,
 )
 

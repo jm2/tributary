@@ -42,6 +42,23 @@ install the exact stable release in `release.yml`'s `RUST_RELEASE_TOOLCHAIN`, wh
 by hand to a release CI has already exercised. Release and CI `cargo install` commands use
 `--locked --version`, and release builds pass `--locked`.
 
+## Held back
+
+Three lockfile entries stay below their newest compatible release. Move them only when the reason
+below no longer holds and the full CI matrix, Flatpak included, passes:
+
+- **`cc` at 1.5.1.** `aws-lc-sys` compiles its jitter-entropy source at `-O0` and leaves out the
+  optimisation flags in `CFLAGS` for it; that source refuses to compile with optimisations
+  (`#error "The CPU Jitter random number generator must not be compiled with optimizations"`).
+  With `cc` 1.6.0 and later, the Flatpak SDK's `CFLAGS="-O2 …"` reaches that compile unchanged,
+  and the Flatpak build fails. Builds without `CFLAGS` aren't affected.
+- **`kstring` at 2.0.2.** `gstreamer` depends on it, and 2.0.3 and later need Rust 1.96, above
+  the 1.94 minimum the MSRV check builds with.
+- **The gtk-rs crates** (`glib`, `gio`, `gtk4`, `gdk4`, `gsk4`, `pango`, `cairo-rs` and their
+  macros) stay on releases whose `-sys` crates build with `system-deps` 7. Newer releases need
+  `-sys` crates on `system-deps` 9 and must move together with them, for example `gio` 0.22.11
+  doesn't compile against `gio-sys` 0.22.8.
+
 The auto-merge workflow runs on `pull_request` and never checks out pull-request code. It
 verifies the actor, author, and repository, re-reads the exact head SHA around changed-file
 enumeration and the metadata action, refuses any PR that touches the workflow itself, and

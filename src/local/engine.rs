@@ -10556,6 +10556,7 @@ mod tests {
 
     /// A rename-test row stored under the exact native `path`, however it
     /// renders as text.
+    #[cfg(target_os = "linux")]
     async fn insert_native_test_track(
         db: &DatabaseConnection,
         id: &str,
@@ -10596,6 +10597,7 @@ mod tests {
             .expect("store the fixture's native path");
     }
 
+    #[cfg(target_os = "linux")]
     fn native_paths(rows: &[track::Model]) -> HashSet<PathBuf> {
         rows.iter()
             .map(|row| row.native_file_path().expect("an exact native path"))
@@ -17764,6 +17766,21 @@ mod tests {
         })
         .await
         .expect("engine startup completes its initial scan");
+        // `ScanComplete` comes before the startup's last queries. Abort only
+        // once `Flush` is acknowledged and the engine is idle: an abort while
+        // it uses the database can close the pool's only connection, and
+        // with it this in-memory database.
+        let (flush_tx, flush_rx) = async_channel::bounded(1);
+        command_tx
+            .send(LibraryCommand::Flush {
+                completion: flush_tx,
+            })
+            .await
+            .expect("queue the teardown flush");
+        tokio::time::timeout(Duration::from_secs(60), flush_rx.recv())
+            .await
+            .expect("engine acknowledges the teardown flush")
+            .expect("engine stays up until the teardown flush");
         engine_task.abort();
         drop(command_tx);
     }

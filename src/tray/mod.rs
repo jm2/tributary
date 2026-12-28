@@ -31,10 +31,14 @@ pub const SUPPORTED: bool = cfg!(any(target_os = "linux", windows, target_os = "
 pub const MENU_BAR: bool = cfg!(target_os = "macos");
 
 /// The application ID, which also names the icon in the desktop's theme.
+// Only the StatusNotifierItem backend (Linux) names its icon and checks
+// activation tokens; Windows and macOS menus are native.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub const APP_ID: &str = "io.github.jm2.tributary";
 
 /// The longest XDG activation token passed on to the window. Real tokens are
 /// a few dozen characters; anything longer is not one.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 const MAX_ACTIVATION_TOKEN_BYTES: usize = 256;
 
 /// What the user picked from the icon or its menu.
@@ -98,6 +102,7 @@ impl TrayRequest {
 
     /// A request carrying `token`, which any session bus peer can supply, so
     /// it is kept only when it looks like a token: printable ASCII, and short.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub fn with_token(command: TrayCommand, token: Option<String>) -> Self {
         Self {
             command,
@@ -183,6 +188,7 @@ pub struct TraySetup {
     pub labels: TrayLabels,
     pub state: TrayState,
     /// The application icon, for desktops that cannot find it by name.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub images: Vec<IconImage>,
     pub requests: async_channel::Sender<TrayRequest>,
 }
