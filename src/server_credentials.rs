@@ -122,6 +122,20 @@ impl ServerEndpoint {
         })
     }
 
+    /// The endpoint a stored record names, accepted only in a spelling
+    /// [`Self::new`] can write: a saved-server base URL in its own normalized
+    /// serialization. It is checked, not canonicalized again, because the
+    /// canonical form is not stable under a second pass: `/base//` is stored
+    /// as `/base/`, which would canonicalize to `/base`.
+    fn stored(kind: ServerKind, stored: &str) -> Option<Self> {
+        let parsed = crate::http_security::parse_base_url(stored).ok()?;
+        crate::architecture::identity::canonical_remote_base_url(&parsed).ok()?;
+        (parsed.as_str() == stored && stored.len() <= MAX_ENDPOINT_BYTES).then(|| Self {
+            kind,
+            canonical_url: stored.to_owned(),
+        })
+    }
+
     /// The canonical base URL. It never carries user-info, a query or a
     /// fragment.
     pub fn url(&self) -> &str {
@@ -415,10 +429,8 @@ fn decode(encoded: &[u8]) -> Result<RememberedCredential, ServerCredentialError>
     }
     let kind = ServerKind::from_tag(reader.byte()?).ok_or(ServerCredentialError::InvalidData)?;
     let endpoint = utf8(reader.field()?)?;
-    let endpoint = ServerEndpoint::new(kind.backend(), endpoint)
-        // Only the exact canonical spelling is a valid stored endpoint.
-        .filter(|parsed| parsed.canonical_url == endpoint)
-        .ok_or(ServerCredentialError::InvalidData)?;
+    let endpoint =
+        ServerEndpoint::stored(kind, endpoint).ok_or(ServerCredentialError::InvalidData)?;
     let secret = match kind {
         ServerKind::Subsonic => {
             let username = utf8(reader.field()?)?.to_owned();
@@ -929,6 +941,35 @@ mod tests {
     }
 
     #[test]
+    fn every_endpoint_the_encoder_writes_decodes() {
+        for (url, stored) in [
+            (
+                "https://music.example.test/base//",
+                "https://music.example.test/base/",
+            ),
+            (
+                "https://music.example.test/base///",
+                "https://music.example.test/base//",
+            ),
+            ("https://music.example.test/", "https://music.example.test/"),
+            ("http://192.0.2.7:4533", "http://192.0.2.7:4533/"),
+        ] {
+            let endpoint = ServerEndpoint::new("subsonic", url).expect("endpoint");
+            assert_eq!(endpoint.url(), stored, "{url}");
+            let original =
+                RememberedCredential::new(endpoint.clone(), secret(ServerKind::Subsonic))
+                    .expect("credential");
+            let decoded = decode(&encode(&original).expect("encodes")).expect("decodes");
+            assert_eq!(decoded, original, "{url}");
+            assert_eq!(
+                decoded.endpoint(),
+                &ServerEndpoint::new("subsonic", url).expect("endpoint"),
+                "a lookup for the same server matches the record: {url}"
+            );
+        }
+    }
+
+    #[test]
     fn encoded_record_guarantees_drop_zeroization() {
         fn require_drop_zeroization<T: zeroize::ZeroizeOnDrop>(_: &T) {}
 
@@ -951,8 +992,10 @@ mod tests {
         let mut oversized = valid.clone();
         oversized.resize(MAX_ENCODED_BYTES + 1, b'a');
 
+        // `Url` writes scheme and host in lower case, so the encoder never
+        // stores this spelling.
         let non_canonical = {
-            let url = b"https://music.example.test/base/";
+            let url = b"HTTPS://Music.Example.test/base";
             let mut record = vec![ENCODING_VERSION, ServerKind::Daap.tag()];
             record.extend_from_slice(&u16::try_from(url.len()).unwrap().to_be_bytes());
             record.extend_from_slice(url);
