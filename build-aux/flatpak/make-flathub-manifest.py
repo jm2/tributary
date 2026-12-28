@@ -31,14 +31,45 @@ SCRIPT_DIR = pathlib.Path(__file__).resolve().parent
 REPO_ROOT = SCRIPT_DIR.parent.parent
 TAG_PATTERN = re.compile(r"^v\d+\.\d+\.\d+$")
 
-# The working-tree source: from its list item to the line before the next
-# source (`- cargo-sources.json`), at the indentation the manifest uses.
-# Comment lines match only the second alternative, so a manifest without a
-# following source fails in linear time instead of backtracking.
-DIR_SOURCE = re.compile(
-    r"^(?P<indent>[ ]+)- type: dir\n(?:(?P=indent)[ ](?![ ]*#).*\n|[ ]*#.*\n)*?(?=(?P=indent)- )",
-    re.MULTILINE,
-)
+DIR_ITEM = re.compile(r"(?P<indent> +)- type: dir\n")
+
+
+def dir_sources(manifest: str) -> list[tuple[int, int, str]]:
+    """Find each working-tree source as (start, end, indent).
+
+    A source runs from its `- type: dir` line to the line before the next
+    item at its indentation (`- cargo-sources.json`). Every line between
+    must be indented deeper or be a comment; anything else, or no following
+    item, means the manifest's layout changed and nothing is found.
+    """
+    lines = manifest.splitlines(keepends=True)
+    offsets = [0]
+    for line in lines:
+        offsets.append(offsets[-1] + len(line))
+    found = []
+    index = 0
+    while index < len(lines):
+        item = DIR_ITEM.fullmatch(lines[index])
+        if item is None:
+            index += 1
+            continue
+        indent = item.group("indent")
+        end = None
+        for following in range(index + 1, len(lines)):
+            line = lines[following]
+            if line.startswith(f"{indent}- "):
+                end = following
+                break
+            if not line.endswith("\n"):
+                break
+            if not (line.startswith(f"{indent} ") or line.lstrip(" ").startswith("#")):
+                break
+        if end is None:
+            index += 1
+            continue
+        found.append((offsets[index], offsets[end], indent))
+        index = end
+    return found
 
 
 def git(*args: str) -> str:
@@ -53,11 +84,10 @@ def git(*args: str) -> str:
 
 def pinned_manifest(manifest: str, tag: str, commit: str) -> str:
     """Return `manifest` with its single `type: dir` source pinned to git."""
-    matches = list(DIR_SOURCE.finditer(manifest))
+    matches = dir_sources(manifest)
     if len(matches) != 1:
         raise ValueError(f"expected exactly one `type: dir` source, found {len(matches)}")
-    match = matches[0]
-    indent = match.group("indent")
+    start, end, indent = matches[0]
     inner = indent + "  "
     git_source = (
         f"{indent}- type: git\n"
@@ -69,7 +99,7 @@ def pinned_manifest(manifest: str, tag: str, commit: str) -> str:
         f"{inner}  type: git\n"
         f"{inner}  tag-pattern: ^v([\\d.]+)$\n"
     )
-    return manifest[: match.start()] + git_source + manifest[match.end() :]
+    return manifest[:start] + git_source + manifest[end:]
 
 
 def validate(manifest: str, tag: str, commit: str) -> None:
