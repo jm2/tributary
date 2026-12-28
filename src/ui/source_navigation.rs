@@ -157,6 +157,9 @@ impl SourceNavigation {
 pub enum ConnectionIntentKind {
     Interactive,
     PasswordlessDaap,
+    /// A saved server signing in with credentials remembered in the system
+    /// keyring. A rejection deletes them and opens the sign-in dialog.
+    RememberedCredentials,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

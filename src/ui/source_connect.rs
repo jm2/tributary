@@ -12,6 +12,7 @@ use tracing::info;
 
 use crate::architecture::SourceId;
 use crate::local::engine::LibraryEvent;
+use crate::server_credentials::{RememberedCredential, RememberedLookup, ServerEndpoint};
 use crate::source_registry::RegularPlaylistTrackResolution;
 
 use super::objects::{
@@ -22,6 +23,10 @@ use super::playback::refresh_projected_library_uris;
 use super::playlist_projection::{project_playlist_rows, PlaylistRowContent, PlaylistRowSpec};
 use super::preferences;
 use super::radio::{apply_radio_columns, handle_radio_nearme, is_radio_backend, radio_view_origin};
+use super::remembered_credentials::{
+    connect_remembered, remember_after, remembered_endpoint, sign_in_plan, RememberOffer,
+    ServerCredentialsUi, SignInPlan,
+};
 use super::server_dialogs::{show_auth_dialog, validate_remote_server_url, CredentialPolicy};
 use super::source_navigation::{
     CompletionDisposition, ConnectionIntentKind, PendingConnection, SourceNavigation, SourceRequest,
@@ -743,6 +748,7 @@ pub fn setup_source_connect(state: &WindowState) {
     let pending_connection = state.pending_connection.clone();
     let pre_connect_selection = state.pre_connect_selection.clone();
     let source_registry = state.source_registry.clone();
+    let server_credentials = state.server_credentials.clone();
     let playlist_sidebar_replacing = state.playlist_sidebar_replacing.clone();
 
     sel.connect_selection_changed(move |sel, _, _| {
@@ -1139,213 +1145,340 @@ pub fn setup_source_connect(state: &WindowState) {
             return;
         }
 
-        let credential_policy = CredentialPolicy::for_backend(&backend_type);
-
-        // Set the pending-connection guard *before* the auth dialog is
-        // shown so a second sidebar click while the dialog is open is
-        // ignored at the top of this handler. The submit closure and
-        // the cancel callback below clear it when appropriate.
+        // Set the pending-connection guard *before* the keyring lookup or
+        // the auth dialog so a second sidebar click meanwhile is ignored at
+        // the top of this handler. The submit closure and the cancel callback
+        // clear it when appropriate.
         *pending_connection.borrow_mut() = Some(PendingConnection::new(
             key.clone(),
             connection_request.clone(),
         ));
 
-        // Clone Rc's before moving into the auth dialog closure so
-        // the outer `Fn` closure can be called multiple times.
-        let pending_for_auth = pending_connection.clone();
+        let sign_in = RemoteSignIn {
+            window: win.clone(),
+            pending_connection: pending_connection.clone(),
+            source_navigation: source_navigation.clone(),
+            connection_request,
+            selection: (*sel).clone(),
+            sidebar_store: sidebar_store.clone(),
+            active_source_key: active_source_key.clone(),
+            source_registry: source_registry.clone(),
+            server_credentials: server_credentials.clone(),
+            server_name: name_for_closure,
+            server_url: url_for_closure,
+            backend_type,
+        };
 
-        // If the user cancels / escapes the auth dialog, drop the
-        // pending-connection guard so the next sidebar click works.
-        let pending_for_cancel = pending_connection.clone();
-        let navigation_for_cancel = source_navigation.clone();
-        let request_for_cancel = connection_request.clone();
-        let sel_for_cancel = (*sel).clone();
-        let store_for_cancel = sidebar_store.clone();
-        let active_key_for_cancel = active_source_key.clone();
-        let on_cancel = move || {
-            let owns_pending = pending_for_cancel
-                .borrow()
-                .as_ref()
-                .is_some_and(|pending| pending.request() == &request_for_cancel);
-            if owns_pending {
-                *pending_for_cancel.borrow_mut() = None;
-                if navigation_for_cancel
-                    .borrow()
-                    .is_current(&request_for_cancel)
-                {
-                    with_active_source_key_snapshot(
-                        &active_key_for_cancel,
-                        |fallback_source_key| {
-                            super::window::select_sidebar_source_key(
-                                &store_for_cancel,
-                                &sel_for_cancel,
-                                fallback_source_key,
-                            );
-                        },
-                    );
+        match sign_in_plan(src, &server_credentials) {
+            SignInPlan::LookUp(source_id, endpoint) => {
+                sign_in.look_up_remembered(source_id, endpoint);
+            }
+            SignInPlan::Dialog(offer) => sign_in.show_dialog(offer),
+        }
+    });
+}
+
+/// One user intent to sign in to a remote row, shared by the keyring lookup,
+/// the auth dialog, and the connection it starts.
+#[derive(Clone)]
+struct RemoteSignIn {
+    window: adw::ApplicationWindow,
+    pending_connection: Rc<RefCell<Option<PendingConnection>>>,
+    source_navigation: Rc<RefCell<SourceNavigation>>,
+    connection_request: SourceRequest,
+    selection: gtk::SingleSelection,
+    sidebar_store: gtk::gio::ListStore,
+    active_source_key: Rc<RefCell<String>>,
+    source_registry: crate::source_registry::SourceRegistry,
+    server_credentials: ServerCredentialsUi,
+    server_name: String,
+    server_url: String,
+    backend_type: String,
+}
+
+impl RemoteSignIn {
+    /// The exact row this intent may still act on. A stale intent releases
+    /// only its own pending guard.
+    fn admit(&self) -> Option<(u32, SourceObject)> {
+        prepare_remote_auth_submission(
+            &self.pending_connection,
+            &self.source_navigation.borrow(),
+            &self.connection_request,
+            &self.sidebar_store,
+            &self.server_url,
+            &self.backend_type,
+        )
+    }
+
+    /// Read the keyring off the GTK thread, then sign in silently or show the
+    /// dialog. With no keyring, or a locked one, the dialog says so.
+    fn look_up_remembered(self, source_id: SourceId, endpoint: ServerEndpoint) {
+        let lookup = self
+            .server_credentials
+            .service()
+            .lookup(source_id, endpoint);
+        glib::MainContext::ref_thread_default().spawn_local(async move {
+            match lookup.await {
+                RememberedLookup::Use(credential) => {
+                    self.connect_remembered(source_id, &credential);
+                }
+                RememberedLookup::Ask { can_remember } => {
+                    if self.admit().is_none() {
+                        tracing::debug!("Sign-in was abandoned during the keyring lookup");
+                        return;
+                    }
+                    self.show_dialog(if can_remember {
+                        RememberOffer::Available
+                    } else {
+                        RememberOffer::Unavailable
+                    });
                 }
             }
-        };
-        let navigation_for_submit = source_navigation.clone();
-        let source_registry_for_auth = source_registry.clone();
-        let selection_for_auth = (*sel).clone();
+        });
+    }
 
+    fn connect_remembered(&self, source_id: SourceId, credential: &RememberedCredential) {
+        let Some((current_pos, source)) = self.admit() else {
+            tracing::debug!("Ignoring remembered credentials for an abandoned sign-in");
+            return;
+        };
+        // Re-check the binding against the row as it is now: the secret is
+        // used only by the saved server it was stored for, at the exact
+        // endpoint that accepted it.
+        let secret = remembered_endpoint(&source, &self.server_credentials)
+            .filter(|_| source.source_id() == Some(source_id))
+            .filter(|_| !source.remembered_credentials_rejected())
+            .and_then(|endpoint| credential.secret_for(&endpoint).cloned());
+        let Some(secret) = secret else {
+            *self.pending_connection.borrow_mut() = None;
+            tracing::debug!("Remembered credentials no longer match this server");
+            return;
+        };
+        let on_generation = self.on_generation(
+            source_id,
+            current_pos,
+            source.clone(),
+            ConnectionIntentKind::RememberedCredentials,
+        );
+        let generation = connect_remembered(
+            &self.source_registry,
+            source_id,
+            self.server_name.clone(),
+            source.server_url(),
+            secret,
+            on_generation,
+        );
+        if generation.is_none() {
+            *self.pending_connection.borrow_mut() = None;
+            tracing::debug!(
+                backend = %self.backend_type,
+                "Skipping remote connect during shutdown or after source retirement"
+            );
+        }
+    }
+
+    fn on_generation(
+        &self,
+        source_id: SourceId,
+        current_pos: u32,
+        source: SourceObject,
+        kind: ConnectionIntentKind,
+    ) -> impl FnOnce(u64) {
+        let store = self.sidebar_store.clone();
+        let selection = self.selection.clone();
+        let pending = self.pending_connection.clone();
+        let request = self.connection_request.clone();
+        move |generation| {
+            let bound = pending
+                .borrow_mut()
+                .as_mut()
+                .filter(|pending| pending.request() == &request)
+                .is_some_and(|pending| pending.bind_lifecycle(source_id, generation, kind));
+            debug_assert!(bound, "remote intent is bound before spawn");
+            source.set_connecting_generation(generation);
+            super::window::rebind_sidebar_source(&store, &selection, current_pos, &source, true);
+        }
+    }
+
+    /// If the user cancels / escapes the auth dialog, drop the
+    /// pending-connection guard so the next sidebar click works.
+    fn on_cancel(&self) -> impl FnOnce() {
+        let pending = self.pending_connection.clone();
+        let navigation = self.source_navigation.clone();
+        let request = self.connection_request.clone();
+        let selection = self.selection.clone();
+        let store = self.sidebar_store.clone();
+        let active_key = self.active_source_key.clone();
+        move || {
+            let owns_pending = pending
+                .borrow()
+                .as_ref()
+                .is_some_and(|pending| pending.request() == &request);
+            if owns_pending {
+                *pending.borrow_mut() = None;
+                if navigation.borrow().is_current(&request) {
+                    with_active_source_key_snapshot(&active_key, |fallback_source_key| {
+                        super::window::select_sidebar_source_key(
+                            &store,
+                            &selection,
+                            fallback_source_key,
+                        );
+                    });
+                }
+            }
+        }
+    }
+
+    fn show_dialog(self, remember: RememberOffer) {
+        let window = self.window.clone();
+        let server_name = self.server_name.clone();
+        let server_url = self.server_url.clone();
+        let policy = CredentialPolicy::for_backend(&self.backend_type);
+        let on_cancel = self.on_cancel();
         show_auth_dialog(
-            &win,
+            &window,
             &server_name,
             &server_url,
-            credential_policy,
-            move |user, pass| {
-                let server_url = url_for_closure.clone();
-                let server_name = name_for_closure.clone();
-                let backend_type = backend_type.clone();
-                let connection_request = connection_request.clone();
-
-                // Discovery may update or withdraw the route while the user
-                // is typing. A dialog response owns no authority by itself:
-                // require the original pending/navigation intent and snapshot
-                // the exact current row only at submission time.
-                let Some((current_pos, submitted_source)) = prepare_remote_auth_submission(
-                    &pending_for_auth,
-                    &navigation_for_submit.borrow(),
-                    &connection_request,
-                    &sidebar_store,
-                    &server_url,
-                    &backend_type,
-                ) else {
-                    tracing::debug!(
-                        "Ignoring stale, withdrawn, or duplicate authentication submission"
-                    );
-                    return;
-                };
-                let advertised_route = submitted_source.advertised_route();
-                let Some(source_id) = submitted_source.source_id() else {
-                    *pending_for_auth.borrow_mut() = None;
-                    tracing::warn!("Remote source has no stable identity");
-                    return;
-                };
-                let source_for_generation = submitted_source.clone();
-                let store_for_generation = sidebar_store.clone();
-                let selection_for_generation = selection_for_auth.clone();
-                let pending_for_generation = pending_for_auth.clone();
-                let request_for_generation = connection_request.clone();
-                let on_generation = move |generation| {
-                    let bound = pending_for_generation
-                        .borrow_mut()
-                        .as_mut()
-                        .filter(|pending| pending.request() == &request_for_generation)
-                        .is_some_and(|pending| {
-                            pending.bind_lifecycle(
-                                source_id,
-                                generation,
-                                ConnectionIntentKind::Interactive,
-                            )
-                        });
-                    debug_assert!(bound, "interactive remote intent is bound before spawn");
-                    source_for_generation.set_connecting_generation(generation);
-                    super::window::rebind_sidebar_source(
-                        &store_for_generation,
-                        &selection_for_generation,
-                        current_pos,
-                        &source_for_generation,
-                        true,
-                    );
-                };
-
-                let generation = match backend_type.as_str() {
-                    "jellyfin" => source_registry_for_auth.connect_jellyfin_session(
-                        source_id,
-                        on_generation,
-                        move || async move {
-                            info!("Authenticating with Jellyfin...");
-                            let client =
-                                crate::jellyfin::client::JellyfinClient::authenticate_with_route(
-                                    &server_url,
-                                    &user,
-                                    &pass,
-                                    advertised_route,
-                                )
-                                .await?;
-                            Ok(crate::jellyfin::JellyfinBackend::stage_authenticated(
-                                &server_name,
-                                client,
-                            ))
-                        },
-                    ),
-                    "plex" => {
-                        // A purely discovered host is unverified: it gets no
-                        // plex.tv token until plex.tv vouches for it.
-                        let discovered = !super::discovery_handler::is_configured_source(
-                            &source_registry_for_auth,
-                            source_id,
-                        );
-                        source_registry_for_auth.connect_standard(
-                            source_id,
-                            on_generation,
-                            move || async move {
-                                use crate::plex::client::PlexClient;
-                                info!("Authenticating with Plex...");
-                                let client = if discovered {
-                                    PlexClient::authenticate_discovered(
-                                        &server_url,
-                                        &user,
-                                        &pass,
-                                        advertised_route,
-                                    )
-                                    .await?
-                                } else {
-                                    PlexClient::authenticate_with_route(
-                                        &server_url,
-                                        &user,
-                                        &pass,
-                                        advertised_route,
-                                    )
-                                    .await?
-                                };
-                                crate::plex::PlexBackend::from_client(&server_name, client).await
-                            },
-                        )
-                    }
-                    "daap" => source_registry_for_auth.connect_daap(
-                        source_id,
-                        on_generation,
-                        move || async move {
-                            info!("Connecting to DAAP server...");
-                            let password = (!pass.is_empty()).then_some(pass.as_str());
-                            crate::daap::DaapBackend::login_with_route(
-                                &server_url,
-                                password,
-                                advertised_route,
-                            )
-                            .await
-                        },
-                    ),
-                    _ => source_registry_for_auth.connect_standard(
-                        source_id,
-                        on_generation,
-                        move || async move {
-                            info!("Authenticating with Subsonic...");
-                            crate::subsonic::SubsonicBackend::connect_with_route(
-                                &server_url,
-                                &user,
-                                &pass,
-                                advertised_route,
-                            )
-                            .await
-                        },
-                    ),
-                };
-                if generation.is_none() {
-                    *pending_for_auth.borrow_mut() = None;
-                    tracing::debug!(
-                        backend = %backend_type,
-                        "Skipping remote connect during shutdown or after source retirement"
-                    );
-                }
-            },
+            policy,
+            remember,
+            move |user, pass, remember| self.submit(user, pass, remember),
             on_cancel,
         );
-    });
+    }
+
+    fn submit(&self, user: String, pass: String, remember: bool) {
+        // Discovery may update or withdraw the route while the user is
+        // typing. A dialog response owns no authority by itself: require the
+        // original pending/navigation intent and snapshot the exact current
+        // row only at submission time.
+        let Some((current_pos, submitted_source)) = self.admit() else {
+            tracing::debug!("Ignoring stale, withdrawn, or duplicate authentication submission");
+            return;
+        };
+        let advertised_route = submitted_source.advertised_route();
+        let Some(source_id) = submitted_source.source_id() else {
+            *self.pending_connection.borrow_mut() = None;
+            tracing::warn!("Remote source has no stable identity");
+            return;
+        };
+        let on_generation = self.on_generation(
+            source_id,
+            current_pos,
+            submitted_source.clone(),
+            ConnectionIntentKind::Interactive,
+        );
+        // Only a saved row, connecting through its configured URL, may
+        // remember what its server accepts.
+        let sink = remembered_endpoint(&submitted_source, &self.server_credentials)
+            .filter(|_| advertised_route.is_none())
+            .and_then(|_| {
+                self.server_credentials.sink(
+                    remember,
+                    source_id,
+                    &self.server_name,
+                    &self.backend_type,
+                    &submitted_source.server_url(),
+                )
+            });
+        let server_url = self.server_url.clone();
+        let server_name = self.server_name.clone();
+        let source_registry = &self.source_registry;
+
+        let generation = match self.backend_type.as_str() {
+            "jellyfin" => source_registry.connect_jellyfin_session(
+                source_id,
+                on_generation,
+                move || async move {
+                    info!("Authenticating with Jellyfin...");
+                    let client = crate::jellyfin::client::JellyfinClient::authenticate_with_route(
+                        &server_url,
+                        &user,
+                        &pass,
+                        advertised_route,
+                    )
+                    .await?;
+                    if let Some(sink) = &sink {
+                        sink.jellyfin(&client);
+                    }
+                    Ok(crate::jellyfin::JellyfinBackend::stage_authenticated(
+                        &server_name,
+                        client,
+                    ))
+                },
+            ),
+            "plex" => {
+                // A purely discovered host is unverified: it gets no plex.tv
+                // token until plex.tv vouches for it.
+                let discovered =
+                    !super::discovery_handler::is_configured_source(source_registry, source_id);
+                source_registry.connect_standard(source_id, on_generation, move || async move {
+                    use crate::plex::client::PlexClient;
+                    info!("Authenticating with Plex...");
+                    let client = if discovered {
+                        PlexClient::authenticate_discovered(
+                            &server_url,
+                            &user,
+                            &pass,
+                            advertised_route,
+                        )
+                        .await?
+                    } else {
+                        PlexClient::authenticate_with_route(
+                            &server_url,
+                            &user,
+                            &pass,
+                            advertised_route,
+                        )
+                        .await?
+                    };
+                    let token = sink.as_ref().map(|_| client.auth_token());
+                    let backend = crate::plex::PlexBackend::from_client(&server_name, client).await;
+                    remember_after(backend, || {
+                        if let (Some(sink), Some(token)) = (&sink, token) {
+                            sink.plex(token);
+                        }
+                    })
+                })
+            }
+            "daap" => source_registry.connect_daap(source_id, on_generation, move || async move {
+                info!("Connecting to DAAP server...");
+                let password = (!pass.is_empty()).then_some(pass.as_str());
+                let backend = crate::daap::DaapBackend::login_with_route(
+                    &server_url,
+                    password,
+                    advertised_route,
+                )
+                .await;
+                remember_after(backend, || {
+                    if let (Some(sink), Some(password)) = (&sink, password) {
+                        sink.daap(password);
+                    }
+                })
+            }),
+            _ => source_registry.connect_standard(source_id, on_generation, move || async move {
+                info!("Authenticating with Subsonic...");
+                let backend = crate::subsonic::SubsonicBackend::connect_with_route(
+                    &server_url,
+                    &user,
+                    &pass,
+                    advertised_route,
+                )
+                .await;
+                remember_after(backend, || {
+                    if let Some(sink) = &sink {
+                        sink.subsonic(&user, &pass);
+                    }
+                })
+            }),
+        };
+        if generation.is_none() {
+            *self.pending_connection.borrow_mut() = None;
+            tracing::debug!(
+                backend = %self.backend_type,
+                "Skipping remote connect during shutdown or after source retirement"
+            );
+        }
+    }
 }
 
 #[cfg(test)]

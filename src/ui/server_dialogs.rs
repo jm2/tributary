@@ -13,6 +13,9 @@ use crate::architecture::SourceId;
 use crate::local::engine::LibraryEvent;
 
 use super::objects::SourceObject;
+use super::remembered_credentials::{
+    remember_after, RememberOffer, RememberWidgets, ServerCredentialsUi,
+};
 
 // A saved server connects through the URL the user entered. Unauthenticated
 // discovery addresses never apply to it, so these helpers take no route.
@@ -566,7 +569,10 @@ fn apply_server_input_state(
 /// username. Connect stays disabled, with an inline message once the user
 /// edits the form, until every required field is filled.
 ///
-/// `on_connect` is called with `(username, password)` if the user
+/// `remember` decides whether a "Remember password" box is shown (saved
+/// servers only) and whether the keyring answered. It always starts unticked.
+///
+/// `on_connect` is called with `(username, password, remember)` if the user
 /// clicks Connect. `on_cancel` is called if the user dismisses the
 /// dialog (Cancel / Escape / clicked off) so the caller can clear any
 /// pending-connection state it set up before showing the dialog.
@@ -575,17 +581,27 @@ pub fn show_auth_dialog(
     server_name: &str,
     server_url: &str,
     policy: CredentialPolicy,
-    on_connect: impl Fn(String, String) + 'static,
+    remember: RememberOffer,
+    on_connect: impl Fn(String, String, bool) + 'static,
     on_cancel: impl FnOnce() + 'static,
 ) {
-    auth_dialog(server_name, server_url, policy, on_connect, on_cancel).present(Some(window));
+    auth_dialog(
+        server_name,
+        server_url,
+        policy,
+        remember,
+        on_connect,
+        on_cancel,
+    )
+    .present(Some(window));
 }
 
 fn auth_dialog(
     server_name: &str,
     server_url: &str,
     policy: CredentialPolicy,
-    on_connect: impl Fn(String, String) + 'static,
+    remember: RememberOffer,
+    on_connect: impl Fn(String, String, bool) + 'static,
     on_cancel: impl FnOnce() + 'static,
 ) -> adw::AlertDialog {
     let password_only = policy == CredentialPolicy::PasswordOnly;
@@ -625,8 +641,11 @@ fn auth_dialog(
         .margin_top(8)
         .build();
     let error_label = server_input_error_label();
+    let remember_widgets = RememberWidgets::new(remember);
     vbox.append(&user_entry);
     vbox.append(&pass_entry);
+    vbox.append(&remember_widgets.check);
+    vbox.append(&remember_widgets.note);
     vbox.append(&error_label);
 
     dialog.set_extra_child(Some(&vbox));
@@ -673,7 +692,7 @@ fn auth_dialog(
             // submission that still lacks one is treated as a cancel so the
             // pending-connection guard clears.
             if policy.missing(&user, &pass).is_none() {
-                on_connect(user, pass);
+                on_connect(user, pass, remember_widgets.remember());
             } else if let Some(cb) = on_cancel_cell.borrow_mut().take() {
                 cb();
             }
@@ -703,11 +722,12 @@ struct AddServerForm {
     url_entry: gtk::Entry,
     user_entry: gtk::Entry,
     pass_entry: gtk::PasswordEntry,
+    remember: RememberWidgets,
 }
 
 /// Build the Add Server form into `dialog` and keep its Connect response
 /// disabled until the form is complete.
-fn add_server_form(dialog: &adw::AlertDialog) -> AddServerForm {
+fn add_server_form(dialog: &adw::AlertDialog, remember: RememberOffer) -> AddServerForm {
     // ── Server type dropdown ─────────────────────────────────────────
     // Backend names are proper nouns; left untranslated by design.
     let type_model = gtk::StringList::new(&["Subsonic", "Jellyfin", "Plex"]);
@@ -738,10 +758,13 @@ fn add_server_form(dialog: &adw::AlertDialog) -> AddServerForm {
         .margin_top(8)
         .build();
     let error_label = server_input_error_label();
+    let remember = RememberWidgets::new(remember);
     vbox.append(&type_dropdown);
     vbox.append(&url_entry);
     vbox.append(&user_entry);
     vbox.append(&pass_entry);
+    vbox.append(&remember.check);
+    vbox.append(&remember.note);
     vbox.append(&error_label);
 
     dialog.set_extra_child(Some(&vbox));
@@ -801,15 +824,18 @@ fn add_server_form(dialog: &adw::AlertDialog) -> AddServerForm {
         url_entry,
         user_entry,
         pass_entry,
+        remember,
     }
 }
 
 /// Present the "Add Server" dialog.
 ///
 /// Server type dropdown: Subsonic, Jellyfin, Plex (no DAAP).
-/// Fields: URL, Username, Password (optional for Jellyfin). Connect is
-/// enabled only once they are complete.
-/// On "Connect": adds to sidebar + servers.json, then triggers auth.
+/// Fields: URL, Username, Password (optional for Jellyfin), and an unticked
+/// "Remember password" box. Connect is enabled only once they are complete.
+/// On "Connect": adds to sidebar + servers.json, then triggers auth. A
+/// remembered secret goes to the system keyring, never to servers.json, and
+/// only after the server accepted it.
 pub fn show_add_server_dialog(
     window: &adw::ApplicationWindow,
     sidebar_store: &gtk::gio::ListStore,
@@ -817,6 +843,7 @@ pub fn show_add_server_dialog(
     engine_tx: &async_channel::Sender<LibraryEvent>,
     source_registry: &crate::source_registry::SourceRegistry,
     remote_provenance: &crate::source_registry::ProvenanceClaims,
+    server_credentials: &ServerCredentialsUi,
 ) {
     let dialog = adw::AlertDialog::builder()
         .heading(rust_i18n::t!("dialogs.add_server_heading").as_ref())
@@ -829,9 +856,14 @@ pub fn show_add_server_dialog(
     dialog.add_response("connect", rust_i18n::t!("dialogs.connect").as_ref());
     dialog.set_response_appearance("connect", adw::ResponseAppearance::Suggested);
 
-    let form = add_server_form(&dialog);
+    let form = add_server_form(&dialog, server_credentials.add_server_offer());
+    if server_credentials.supported() {
+        form.remember
+            .probe_on_tick(server_credentials.service().clone());
+    }
 
     let store = sidebar_store.clone();
+    let server_credentials = server_credentials.clone();
     let selection = sidebar_selection.clone();
     let engine_tx = engine_tx.clone();
     let source_registry = source_registry.clone();
@@ -841,6 +873,7 @@ pub fn show_add_server_dialog(
     let user_entry_c = form.user_entry;
     let pass_entry_c = form.pass_entry;
     let type_dropdown_c = form.type_dropdown;
+    let remember_c = form.remember;
 
     dialog.connect_response(None, move |_dialog, response| {
         if response != "connect" {
@@ -850,6 +883,7 @@ pub fn show_add_server_dialog(
         let url = url_entry_c.text().to_string().trim().to_string();
         let user = user_entry_c.text().to_string();
         let pass = pass_entry_c.text().to_string();
+        let remember = remember_c.remember();
         let backend_type = add_server_backend(type_dropdown_c.selected());
 
         // Connect is disabled until the form is complete.
@@ -936,6 +970,19 @@ pub fn show_add_server_dialog(
             debug_assert!(false, "persisted manual source row remains published");
         };
 
+        // Whatever an earlier session remembered for this server is deleted
+        // first: unticked, nothing stays remembered, and ticked, only what
+        // this server accepts below is. The secret reaches the keyring only
+        // after the server accepted it, and only while this row is still the
+        // saved server.
+        super::remembered_credentials::discard(&server_credentials, source_id);
+        let sink = server_credentials.sink(
+            remember,
+            source_id,
+            &server_name,
+            &backend_type,
+            &server_url,
+        );
         let generation = match backend_type.as_str() {
             "jellyfin" => source_registry.connect_jellyfin_session(
                 source_id,
@@ -943,6 +990,9 @@ pub fn show_add_server_dialog(
                 move || async move {
                     info!("Authenticating with Jellyfin (manual)...");
                     let client = authenticate_manual_jellyfin(&server_url, &user, &pass).await?;
+                    if let Some(sink) = &sink {
+                        sink.jellyfin(&client);
+                    }
                     Ok(crate::jellyfin::JellyfinBackend::stage_authenticated(
                         &server_name,
                         client,
@@ -953,12 +1003,23 @@ pub fn show_add_server_dialog(
                 source_registry.connect_standard(source_id, on_generation, move || async move {
                     info!("Authenticating with Plex (manual)...");
                     let client = authenticate_manual_plex(&server_url, &user, &pass).await?;
-                    crate::plex::PlexBackend::from_client(&server_name, client).await
+                    let token = sink.as_ref().map(|_| client.auth_token());
+                    let backend = crate::plex::PlexBackend::from_client(&server_name, client).await;
+                    remember_after(backend, || {
+                        if let (Some(sink), Some(token)) = (&sink, token) {
+                            sink.plex(token);
+                        }
+                    })
                 })
             }
             _ => source_registry.connect_standard(source_id, on_generation, move || async move {
                 info!("Authenticating with Subsonic (manual)...");
-                connect_manual_subsonic(&server_url, &user, &pass).await
+                let backend = connect_manual_subsonic(&server_url, &user, &pass).await;
+                remember_after(backend, || {
+                    if let Some(sink) = &sink {
+                        sink.subsonic(&user, &pass);
+                    }
+                })
             }),
         };
 
@@ -1029,7 +1090,8 @@ pub mod widget_tests {
             "Home",
             "https://jellyfin.example.test",
             CredentialPolicy::UsernameRequired,
-            move |user, pass| *sink.borrow_mut() = Some((user, pass)),
+            RememberOffer::Hidden,
+            move |user, pass, remember| *sink.borrow_mut() = Some((user, pass, remember)),
             || {},
         );
         let user = children::<gtk::Entry>(&dialog).remove(0);
@@ -1043,14 +1105,15 @@ pub mod widget_tests {
         dialog.emit_by_name::<()>("response", &[&"connect"]);
         assert_eq!(
             submitted.borrow().clone(),
-            Some(("kid".to_owned(), String::new()))
+            Some(("kid".to_owned(), String::new(), false))
         );
 
         let dialog = auth_dialog(
             "Home",
             "https://subsonic.example.test",
             CredentialPolicy::UsernameAndPassword,
-            |_, _| panic!("incomplete credentials must not connect"),
+            RememberOffer::Hidden,
+            |_, _, _| panic!("incomplete credentials must not connect"),
             || {},
         );
         children::<gtk::Entry>(&dialog)[0].set_text("me");
@@ -1071,7 +1134,7 @@ pub mod widget_tests {
     pub fn add_server_keeps_incomplete_input_with_a_reason() {
         let dialog = adw::AlertDialog::new(None, None);
         dialog.add_response("connect", "Connect");
-        let form = add_server_form(&dialog);
+        let form = add_server_form(&dialog, RememberOffer::Hidden);
         assert!(!dialog.is_response_enabled("connect"));
         assert!(!error_label(&dialog).is_visible());
 
@@ -1098,6 +1161,127 @@ pub mod widget_tests {
         );
         assert!(!error_label(&dialog).is_visible());
         assert_eq!(form.pass_entry.text(), "");
+        assert!(!form.remember.check.is_visible(), "no keyring, no box");
+        assert!(!form.remember.remember());
+    }
+
+    fn remember_check(dialog: &adw::AlertDialog) -> gtk::CheckButton {
+        children::<gtk::CheckButton>(dialog).remove(0)
+    }
+
+    fn remember_note(dialog: &adw::AlertDialog) -> gtk::Label {
+        children::<gtk::Label>(dialog)
+            .into_iter()
+            .find(|label| {
+                label.label() == rust_i18n::t!("dialogs.remember_password_unavailable").as_ref()
+            })
+            .expect("keyring note")
+    }
+
+    /// "Remember password" is opt-in, hidden where nothing can be remembered,
+    /// disabled with a reason when the keyring did not answer, and passed to
+    /// the caller only as the user left it.
+    pub fn remember_password_is_opt_in_and_honest() {
+        for (offer, visible, sensitive, note) in [
+            (RememberOffer::Hidden, false, false, false),
+            (RememberOffer::Available, true, true, false),
+            (RememberOffer::Unavailable, true, false, true),
+        ] {
+            let dialog = auth_dialog(
+                "Home",
+                "https://subsonic.example.test",
+                CredentialPolicy::UsernameAndPassword,
+                offer,
+                |_, _, _| {},
+                || {},
+            );
+            let check = remember_check(&dialog);
+            assert!(!check.is_active(), "{offer:?} starts unticked");
+            assert_eq!(check.is_visible(), visible, "{offer:?}");
+            assert_eq!(check.is_sensitive(), sensitive, "{offer:?}");
+            assert_eq!(remember_note(&dialog).is_visible(), note, "{offer:?}");
+            assert_eq!(
+                check.label().as_deref(),
+                Some(rust_i18n::t!("dialogs.remember_password").as_ref())
+            );
+        }
+
+        let submitted = Rc::new(RefCell::new(Vec::new()));
+        for (offer, tick) in [
+            (RememberOffer::Available, true),
+            (RememberOffer::Available, false),
+            (RememberOffer::Unavailable, true),
+            (RememberOffer::Hidden, true),
+        ] {
+            let sink = submitted.clone();
+            let dialog = auth_dialog(
+                "Home",
+                "https://subsonic.example.test",
+                CredentialPolicy::UsernameAndPassword,
+                offer,
+                move |_, _, remember| sink.borrow_mut().push(remember),
+                || {},
+            );
+            children::<gtk::Entry>(&dialog)[0].set_text("me");
+            children::<gtk::PasswordEntry>(&dialog)[0].set_text("secret");
+            remember_check(&dialog).set_active(tick);
+            dialog.emit_by_name::<()>("response", &[&"connect"]);
+        }
+        assert_eq!(
+            *submitted.borrow(),
+            [true, false, false, false],
+            "only an available, ticked box remembers"
+        );
+
+        // The Add Server form offers the same unticked box, and an
+        // unavailable keyring unticks it again with the reason.
+        let dialog = adw::AlertDialog::new(None, None);
+        dialog.add_response("connect", "Connect");
+        let form = add_server_form(&dialog, RememberOffer::Available);
+        assert!(form.remember.check.is_visible() && !form.remember.check.is_active());
+        form.remember.check.set_active(true);
+        assert!(form.remember.remember());
+        form.remember.apply(RememberOffer::Unavailable);
+        assert!(!form.remember.check.is_active() && !form.remember.remember());
+        assert!(form.remember.note.is_visible());
+    }
+
+    /// Ticking the Add Server box asks the keyring, and a keyring that cannot
+    /// be opened leaves the box unticked with an inline explanation instead of
+    /// pretending to remember.
+    pub fn ticking_remember_with_no_keyring_unticks_it_with_the_reason() {
+        use crate::server_credentials::memory::MemoryStore;
+        use crate::server_credentials::{ServerCredentialStore, ServerCredentials};
+
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let store = std::sync::Arc::new(MemoryStore::default());
+        store.set_unavailable(true);
+        let service = ServerCredentials::with_store(
+            runtime.handle(),
+            std::sync::Arc::clone(&store) as std::sync::Arc<dyn ServerCredentialStore>,
+            true,
+        );
+
+        let dialog = adw::AlertDialog::new(None, None);
+        dialog.add_response("connect", "Connect");
+        let form = add_server_form(&dialog, RememberOffer::Available);
+        form.remember.probe_on_tick(service);
+        form.remember.check.set_active(true);
+
+        let context = gtk::glib::MainContext::ref_thread_default();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while form.remember.check.is_active() && std::time::Instant::now() < deadline {
+            context.iteration(false);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(!form.remember.check.is_active(), "the box was unticked");
+        assert!(!form.remember.check.is_sensitive());
+        assert!(form.remember.note.is_visible());
+        assert!(!form.remember.remember());
     }
 }
 
@@ -1600,6 +1784,70 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn remembering_a_password_never_writes_it_to_servers_json() {
+        use std::sync::Arc;
+
+        use crate::credentials::ProtectedString;
+        use crate::server_credentials::memory::MemoryStore;
+        use crate::server_credentials::{
+            RememberedCredential, ServerCredentialStore, ServerCredentials, ServerEndpoint,
+            ServerSecret,
+        };
+
+        let secret = uuid::Uuid::new_v4().to_string();
+        let mut servers = Vec::new();
+        assert!(add_saved_server_to(
+            &mut servers,
+            "subsonic",
+            "Home",
+            "https://music.example.test",
+            None
+        )
+        .expect("saved"));
+        let saved = servers[0].clone();
+        let store = Arc::new(MemoryStore::default());
+        let credentials = ServerCredentials::with_store(
+            &tokio::runtime::Handle::current(),
+            Arc::clone(&store) as Arc<dyn ServerCredentialStore>,
+            true,
+        );
+        let remembered = RememberedCredential::new(
+            ServerEndpoint::new(&saved.server_type, &saved.url).expect("endpoint"),
+            ServerSecret::SubsonicPassword {
+                username: "listener".to_owned(),
+                password: ProtectedString::new(secret.as_str()),
+            },
+        )
+        .expect("credential");
+        credentials
+            .save(saved.source_id, remembered)
+            .await
+            .expect("remembered");
+
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let path = directory.path().join("servers.json");
+        save_servers_to(&path, &servers).expect("persist");
+        let json = std::fs::read_to_string(&path).expect("servers.json");
+        assert!(!json.contains(&secret), "{json}");
+        assert!(!json.contains("listener"), "{json}");
+        let value: serde_json::Value = serde_json::from_str(&json).expect("JSON");
+        for server in value["servers"].as_array().expect("servers") {
+            let mut keys: Vec<_> = server
+                .as_object()
+                .expect("server object")
+                .keys()
+                .map(String::as_str)
+                .collect();
+            keys.sort_unstable();
+            assert_eq!(keys, ["name", "source_id", "type", "url"]);
+        }
+        let raw = store.raw(saved.source_id).expect("in the keyring instead");
+        assert!(raw
+            .windows(secret.len())
+            .any(|window| window == secret.as_bytes()));
     }
 
     #[test]

@@ -118,6 +118,10 @@ mod imp {
         /// `servers.json`). Manually-added servers are never auto-removed by
         /// discovery refresh and show a trash/delete button in the sidebar.
         pub manually_added: Cell<bool>,
+        /// Whether the server rejected this saved row's remembered
+        /// credentials in this session. The row then signs in through the
+        /// dialog until new credentials are remembered.
+        pub remembered_credentials_rejected: Cell<bool>,
         /// Playlist UUID for playlist sidebar entries.
         pub playlist_id: RefCell<String>,
     }
@@ -331,6 +335,14 @@ impl SourceObject {
 
     pub fn set_manually_added(&self, val: bool) {
         self.imp().manually_added.set(val);
+    }
+
+    pub fn remembered_credentials_rejected(&self) -> bool {
+        self.imp().remembered_credentials_rejected.get()
+    }
+
+    pub fn set_remembered_credentials_rejected(&self, val: bool) {
+        self.imp().remembered_credentials_rejected.set(val);
     }
 
     pub fn playlist_id(&self) -> String {

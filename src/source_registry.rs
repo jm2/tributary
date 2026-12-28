@@ -3515,7 +3515,7 @@ impl ProvenanceClaims {
         true
     }
 
-    #[cfg(test)]
+    /// Whether `publisher` still holds this exact claim.
     pub fn contains(
         &self,
         source_id: SourceId,

@@ -6,10 +6,12 @@
 //! vault operations on a dedicated blocking thread.
 
 use std::fmt;
-use std::sync::Arc;
 
 use sha2::{Digest, Sha256};
 use zeroize::{Zeroize, Zeroizing};
+
+pub use crate::credentials::ProtectedString;
+use crate::credentials::{delete_native_secret, read_native_secret, write_native_secret};
 
 const SERVICE: &str = "io.github.jm2.tributary.lastfm";
 const ACCOUNT: &str = "session";
@@ -17,32 +19,6 @@ const ENCODING_VERSION: u8 = 1;
 const ACCOUNT_BINDING_DOMAIN: &[u8] = b"tributary:lastfm-account-binding:v1\0";
 const MAX_USERNAME_BYTES: usize = 512;
 const SESSION_KEY_BYTES: usize = 32;
-
-/// An in-memory secret that is redacted from formatting and wiped on drop.
-#[derive(Clone, Eq, PartialEq)]
-pub struct ProtectedString(String);
-
-impl ProtectedString {
-    pub fn new(value: impl Into<String>) -> Self {
-        Self(value.into())
-    }
-
-    pub fn expose(&self) -> &str {
-        &self.0
-    }
-}
-
-impl fmt::Debug for ProtectedString {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("ProtectedString([REDACTED])")
-    }
-}
-
-impl Drop for ProtectedString {
-    fn drop(&mut self) {
-        self.0.zeroize();
-    }
-}
 
 /// A durable Last.fm web-service session.
 #[derive(Clone, Eq, PartialEq)]
@@ -157,64 +133,20 @@ pub struct OsSessionCredentialStore;
 
 impl SessionCredentialStore for OsSessionCredentialStore {
     fn load(&self) -> Result<Option<StoredSession>, CredentialError> {
-        let entry = native_entry()?;
-        match entry.get_secret() {
-            Ok(bytes) => decode_session(&Zeroizing::new(bytes)).map(Some),
-            Err(keyring_core::Error::NoEntry) => Ok(None),
-            Err(_) => Err(CredentialError::Unavailable),
+        match read_native_secret(SERVICE, ACCOUNT).map_err(|_| CredentialError::Unavailable)? {
+            Some(bytes) => decode_session(&bytes).map(Some),
+            None => Ok(None),
         }
     }
 
     fn save(&self, session: &StoredSession) -> Result<(), CredentialError> {
         let encoded = encode_session(session)?;
-        native_entry()?
-            .set_secret(&encoded)
-            .map_err(|_| CredentialError::Unavailable)
+        write_native_secret(SERVICE, ACCOUNT, &encoded).map_err(|_| CredentialError::Unavailable)
     }
 
     fn delete(&self) -> Result<(), CredentialError> {
-        let entry = native_entry()?;
-        match entry.delete_credential() {
-            Ok(()) | Err(keyring_core::Error::NoEntry) => Ok(()),
-            Err(_) => Err(CredentialError::Unavailable),
-        }
+        delete_native_secret(SERVICE, ACCOUNT).map_err(|_| CredentialError::Unavailable)
     }
-}
-
-fn native_entry() -> Result<keyring_core::Entry, CredentialError> {
-    // Construct the selected native store explicitly for every operation.
-    // Failed Secret Service/Keychain/Credential Manager initialization is
-    // therefore retryable instead of poisoning a process-global initializer.
-    native_store()?
-        .build(SERVICE, ACCOUNT, None)
-        .map_err(|_| CredentialError::Unavailable)
-}
-
-#[cfg(target_os = "linux")]
-fn native_store() -> Result<Arc<keyring_core::CredentialStore>, CredentialError> {
-    let store: Arc<keyring_core::CredentialStore> = zbus_secret_service_keyring_store::Store::new()
-        .map_err(|_| CredentialError::Unavailable)?;
-    Ok(store)
-}
-
-#[cfg(target_os = "windows")]
-fn native_store() -> Result<Arc<keyring_core::CredentialStore>, CredentialError> {
-    let store: Arc<keyring_core::CredentialStore> =
-        windows_native_keyring_store::Store::new().map_err(|_| CredentialError::Unavailable)?;
-    Ok(store)
-}
-
-#[cfg(target_os = "macos")]
-fn native_store() -> Result<Arc<keyring_core::CredentialStore>, CredentialError> {
-    let store: Arc<keyring_core::CredentialStore> =
-        apple_native_keyring_store::keychain::Store::new()
-            .map_err(|_| CredentialError::Unavailable)?;
-    Ok(store)
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
-fn native_store() -> Result<Arc<keyring_core::CredentialStore>, CredentialError> {
-    Err(CredentialError::Unavailable)
 }
 
 fn encode_session(session: &StoredSession) -> Result<Zeroizing<Vec<u8>>, CredentialError> {

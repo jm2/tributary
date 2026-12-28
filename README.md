@@ -39,6 +39,7 @@ Tributary provides a unified interface for managing and streaming music from mul
 | Password-only auth dialog (DAAP) | ✅ |
 | Regular discovery refresh (add/remove servers dynamically) | ✅ |
 | Manual server addition/deletion with `servers.json` persistence | ✅ |
+| Opt-in remembered server passwords in the system keyring | ✅ Not on Android |
 | Internet Radio (Top Clicked, Top Voted, Stations Near Me, My Stations) | ✅ |
 | Tiered geo-location (geo-distance → state → country) | ✅ |
 | Column drag-and-drop reordering and resizing with persistence | ✅ |
@@ -724,7 +725,7 @@ Copying does not start automatically when a device is plugged in.
 
 Remote servers are discovered automatically via mDNS (DAAP, Subsonic, Plex) and UDP broadcast (Jellyfin). Discovered servers appear in the sidebar — click one to connect. Password-protected DAAP shares show a lock icon; passwordless shares connect with a single click.
 
-To manually add a server, click the **+** button in the sidebar toolbar and enter the server type (Subsonic, Jellyfin, or Plex), URL, and credentials. Manually-added servers are persisted across launches (credentials are entered in the UI only — they are not stored on disk).
+To manually add a server, click the **+** button in the sidebar toolbar and enter the server type (Subsonic, Jellyfin, or Plex), URL, and credentials. Manually-added servers are persisted across launches. Credentials are never written to `servers.json` or any other file: by default you enter them in the UI each time. If you tick **Remember password** when adding a server or signing in to it, Tributary keeps what that server needs in your operating system's keyring (Secret Service on Linux, Keychain on macOS, Credential Manager on Windows) and signs in without asking next time. Jellyfin and Plex keep a revocable token, not your password. Right-click a saved server and choose **Forget Saved Password** to delete it; removing the server deletes it too. Without a keyring, Tributary asks each time. See [remembered server credentials](docs/server-credentials.md).
 
 ### Downloading Remote Tracks
 

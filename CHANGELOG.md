@@ -24,6 +24,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   sidebar. Click + beside My Stations and enter a name and an address. The address can be the
   stream or a station playlist (`.pls`, `.m3u`, `.m3u8`, `.xspf` or `.asx`), which Tributary reads
   when you play the station to find the stream. Right-click a station to edit or remove it. (#435)
+- **Remember server passwords** — The Add Server dialog and the sign-in dialog of a saved server
+  have a Remember password box, unticked by default. When it's ticked, Tributary keeps what the
+  server needs in the system keyring (Secret Service, Keychain or Credential Manager) and signs in
+  without asking next time. Jellyfin and Plex keep a revocable token instead of the password, and
+  nothing is written to `servers.json`. Right-click a saved server to forget its password;
+  removing the server forgets it too. Without a keyring, or if the server no longer accepts the
+  saved password, Tributary asks for it as before. Not available on Android. (#529)
 
 ### Fixed
 

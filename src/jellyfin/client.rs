@@ -1,6 +1,8 @@
 //! Low-level Jellyfin HTTP client — authentication header injection,
 //! request building, and JSON deserialization.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 use reqwest::header::{HeaderMap, HeaderValue, ACCEPT, AUTHORIZATION};
@@ -58,8 +60,31 @@ pub struct JellyfinClient {
     http: Client,
     /// True only for a token minted by AuthenticateByName in this process.
     /// Pre-existing API keys are durable credentials and must not be revoked
-    /// by source disconnect.
-    owns_session_token: bool,
+    /// by source disconnect. A minted token the user chose to remember is
+    /// handed to the keyring through [`SessionRetention`], which clears this
+    /// flag so closing the source no longer revokes it.
+    owns_session_token: Arc<AtomicBool>,
+}
+
+/// Authority to keep one minted Jellyfin session alive after its source
+/// closes, because the user chose to remember it in the system keyring.
+///
+/// The remembered token is revoked later, when the user forgets the saved
+/// credentials or removes the server.
+#[derive(Clone)]
+pub struct SessionRetention(Arc<AtomicBool>);
+
+impl SessionRetention {
+    /// Stop the owning client from logging this session out when it closes.
+    pub(crate) fn keep_after_close(&self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+impl std::fmt::Debug for SessionRetention {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("SessionRetention")
+    }
 }
 
 impl JellyfinClient {
@@ -106,7 +131,7 @@ impl JellyfinClient {
             user_id: user_id.to_string(),
             api_key: api_key.to_string(),
             http,
-            owns_session_token: false,
+            owns_session_token: Arc::new(AtomicBool::new(false)),
         })
     }
 
@@ -258,7 +283,7 @@ impl JellyfinClient {
     /// Durable API keys are intentionally a no-op: Tributary did not mint
     /// them and has no authority to revoke them on source disconnect.
     pub(crate) async fn logout_owned_session(&self) -> BackendResult<()> {
-        if !self.owns_session_token {
+        if !self.owns_session_token.load(Ordering::Acquire) {
             return Ok(());
         }
 
@@ -285,6 +310,33 @@ impl JellyfinClient {
             message: format!("Session logout returned HTTP {status}"),
             source: None,
         })
+    }
+
+    /// Revoke a session token that was remembered in the system keyring.
+    ///
+    /// The token was minted for `server_url`; it is sent only there, in the
+    /// same `Authorization` header every other request uses.
+    pub(crate) async fn logout_remembered_session(
+        server_url: &str,
+        access_token: &str,
+        user_id: &str,
+    ) -> BackendResult<()> {
+        let client = Self::new(server_url, access_token, user_id)?;
+        client.owns_session_token.store(true, Ordering::Release);
+        client.logout_owned_session().await
+    }
+
+    /// A protected copy of the access token, for remembering it.
+    pub(crate) fn access_token(&self) -> crate::credentials::ProtectedString {
+        crate::credentials::ProtectedString::new(self.api_key.as_str())
+    }
+
+    /// The authority to keep this client's minted session after close, or
+    /// `None` when it holds a durable key that close never revokes.
+    pub(crate) fn session_retention(&self) -> Option<SessionRetention> {
+        self.owns_session_token
+            .load(Ordering::Acquire)
+            .then(|| SessionRetention(Arc::clone(&self.owns_session_token)))
     }
 
     /// The Jellyfin user ID this client is configured for.
@@ -521,7 +573,7 @@ async fn finish_interactive_authentication(
         user_id,
         api_key,
         http,
-        owns_session_token: true,
+        owns_session_token: Arc::new(AtomicBool::new(true)),
     })
 }
 
@@ -877,6 +929,47 @@ mod tests {
 
         assert!(service.requests().is_empty());
         service.finish().await;
+    }
+
+    #[tokio::test]
+    async fn a_remembered_session_outlives_close_and_its_secrets_stay_protected() {
+        let token = uuid::Uuid::new_v4().to_string();
+        let service = MockHttpService::start(vec![MockRoute::new(
+            Method::POST,
+            "/Users/AuthenticateByName",
+        )
+        .reply(MockResponse::json(serde_json::json!({
+            "User": { "Id": "user-id", "Name": "Fixture" },
+            "AccessToken": token
+        })))])
+        .await;
+        let password = uuid::Uuid::new_v4().to_string();
+        let client = JellyfinClient::authenticate(&service.base_url(), "fixture-user", &password)
+            .await
+            .expect("interactive client");
+
+        assert_eq!(client.access_token().expose(), token);
+        assert!(!format!("{:?}", client.access_token()).contains(&token));
+        let retention = client.session_retention().expect("an owned session");
+        assert_eq!(format!("{retention:?}"), "SessionRetention");
+        retention.keep_after_close();
+        assert!(client.session_retention().is_none(), "no longer owned");
+        client
+            .logout_owned_session()
+            .await
+            .expect("a remembered session closes locally");
+
+        let requests = service.requests();
+        assert_eq!(requests.len(), 1, "close sent no logout");
+        assert_eq!(requests[0].uri.path(), "/Users/AuthenticateByName");
+        service.finish().await;
+    }
+
+    #[test]
+    fn a_durable_api_key_offers_no_session_to_retain() {
+        let client = JellyfinClient::new("https://jellyfin.example.test", "durable-key", "user-id")
+            .expect("durable API-key client");
+        assert!(client.session_retention().is_none());
     }
 
     const JELLYFIN_12_TOKEN: &str = "jellyfin-12-token";

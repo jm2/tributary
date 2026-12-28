@@ -101,6 +101,9 @@ pub mod http_security;
 #[cfg(test)]
 mod http_test_service;
 
+/// Native protected credential storage shared by Last.fm and saved servers.
+pub mod credentials;
+
 /// Last.fm client (strict auth-response validation) and its credential types.
 pub mod lastfm {
     pub mod client;
