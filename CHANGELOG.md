@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **Keyring on Linux** — Updated the D-Bus library that Tributary uses to reach the desktop keyring
+  (Secret Service). It fixes a published flaw that let another program on the desktop cut off
+  Tributary's connection to the keyring with one malformed message, so reading or saving Last.fm
+  credentials failed (RUSTSEC-2026-0724). Credentials saved before the update stay readable.
+
 ## [0.8.0] — 2026-12-24
 
 ### Added
