@@ -533,7 +533,10 @@ pub(super) fn validated_public_stream_url(value: &str) -> Result<Url, RadioClien
         return Err(RadioClientError::InvalidResponse);
     }
     let url = Url::parse(value).map_err(|_| RadioClientError::InvalidResponse)?;
-    if !url.cannot_be_a_base()
+    // Parsing percent-encodes, so the normalized spelling, which is what is
+    // stored and validated again later, can be longer than `value`.
+    if url.as_str().len() <= MAX_PUBLIC_STREAM_URL_BYTES
+        && !url.cannot_be_a_base()
         && matches!(url.scheme(), "http" | "https")
         && url.host_str().is_some()
         && url.username().is_empty()

@@ -265,6 +265,26 @@ mod tests {
     }
 
     #[test]
+    fn the_url_bound_applies_to_the_spelling_that_is_stored() {
+        // 6 KB of "é" fits the bound; percent-encoded it is 18 KB.
+        let expands = format!("https://s.example/{}", "é".repeat(3000));
+        assert!(expands.len() <= 16 * 1024);
+        assert_eq!(
+            CustomStation::new("Long", &expands).err(),
+            Some(StationInputError::Url)
+        );
+
+        let fits = format!("https://s.example/{}", "é".repeat(100));
+        let station = CustomStation::new("Short", &fits).expect("a short Unicode URL");
+        assert!(station.url.contains("%C3%A9"), "{}", station.url);
+        let (parsed, dropped) = parse_stations_file(
+            std::str::from_utf8(&serialize_stations_file(std::slice::from_ref(&station))).unwrap(),
+        )
+        .expect("parse");
+        assert_eq!((parsed, dropped), (vec![station], 0));
+    }
+
+    #[test]
     fn editing_keeps_the_identity() {
         let station = CustomStation::new("One", "https://one.example/").expect("valid");
         assert!(!station.id.is_nil());
