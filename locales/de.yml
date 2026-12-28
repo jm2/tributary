@@ -72,7 +72,7 @@ radio_stations:
   remove_many_heading: "Ausgewählte Sender entfernen?"
   remove_many_body: "Die ausgewählten Sender werden aus „Meine Sender“ entfernt. Sie können sie später wieder hinzufügen."
   empty: "Noch keine gespeicherten Sender. Fügen Sie mit der Schaltfläche + neben „Meine Sender“ einen hinzu."
-  save_failed: "Ihre Sender konnten nicht gespeichert werden. Die Änderungen gehen beim Beenden von Tributary verloren."
+  save_failed: "Ihre Sender konnten nicht gespeichert werden. Es wurde nichts geändert."
   limit_reached: "„Meine Sender“ ist voll. Entfernen Sie einen Sender, um einen weiteren hinzuzufügen."
 
 # ── Browser ────────────────────────────────────────────────────────

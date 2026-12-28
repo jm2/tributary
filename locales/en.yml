@@ -72,7 +72,7 @@ radio_stations:
   remove_many_heading: "Remove Stations?"
   remove_many_body: "The selected stations will be removed from My Stations. You can add them again later."
   empty: "No saved stations yet. Use the + button beside My Stations to add one."
-  save_failed: "Your stations could not be saved. Changes will be lost when Tributary closes."
+  save_failed: "Your stations could not be saved, so nothing was changed."
   limit_reached: "My Stations is full. Remove a station to add another."
 
 # ── Browser ────────────────────────────────────────────────────────

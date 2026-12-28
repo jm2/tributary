@@ -74,7 +74,7 @@ radio_stations:
   remove_many_heading: "Usunąć stacje?"
   remove_many_body: "Zaznaczone stacje zostaną usunięte z Moich stacji. Można je później dodać ponownie."
   empty: "Brak zapisanych stacji. Użyj przycisku + obok Moich stacji, aby dodać stację."
-  save_failed: "Nie udało się zapisać stacji. Zmiany zostaną utracone po zamknięciu Tributary."
+  save_failed: "Nie udało się zapisać stacji. Nic nie zostało zmienione."
   limit_reached: "Lista Moje stacje jest pełna. Usuń stację, aby dodać kolejną."
 
 # ── Browser ────────────────────────────────────────────────────────

@@ -72,7 +72,7 @@ radio_stations:
   remove_many_heading: "¿Quitar las estaciones?"
   remove_many_body: "Las estaciones seleccionadas se quitarán de Mis estaciones. Puede volver a añadirlas más tarde."
   empty: "Aún no hay estaciones guardadas. Use el botón + junto a Mis estaciones para añadir una."
-  save_failed: "No se pudieron guardar sus estaciones. Los cambios se perderán al cerrar Tributary."
+  save_failed: "No se pudieron guardar sus estaciones. No se ha cambiado nada."
   limit_reached: "Mis estaciones está lleno. Quite una estación para añadir otra."
 
 # ── Browser ────────────────────────────────────────────────────────

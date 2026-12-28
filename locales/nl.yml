@@ -72,7 +72,7 @@ radio_stations:
   remove_many_heading: "Stations verwijderen?"
   remove_many_body: "De geselecteerde stations worden verwijderd uit Mijn stations. U kunt ze later opnieuw toevoegen."
   empty: "Nog geen opgeslagen stations. Gebruik de knop + naast Mijn stations om er een toe te voegen."
-  save_failed: "Uw stations konden niet worden opgeslagen. De wijzigingen gaan verloren wanneer Tributary wordt gesloten."
+  save_failed: "Uw stations konden niet worden opgeslagen. Er is niets gewijzigd."
   limit_reached: "Mijn stations is vol. Verwijder een station om een ander toe te voegen."
 
 # ── Browser ────────────────────────────────────────────────────────

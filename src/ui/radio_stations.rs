@@ -334,13 +334,19 @@ impl StationActions {
     }
 
     /// Apply `edit` to the current list, save it, and publish it.
-    fn commit(&self, edit: impl FnOnce(&mut Vec<CustomStation>)) {
+    ///
+    /// Nothing is published unless the save succeeds, so the list on screen
+    /// is always the one a restart loads. `before_publish` runs only after a
+    /// successful save, just before the new list is published.
+    fn commit(&self, edit: impl FnOnce(&mut Vec<CustomStation>), before_publish: impl FnOnce()) {
         let mut stations = self.registry.custom_stations().to_vec();
         edit(&mut stations);
         if let Err(error) = save_stations(&stations) {
             warn!(%error, "Could not save radio stations");
             self.toast(&rust_i18n::t!("radio_stations.save_failed"));
+            return;
         }
+        before_publish();
         if self.registry.replace_custom_stations(stations).is_none() {
             tracing::debug!("My Stations refresh was not admitted");
         }
@@ -353,7 +359,7 @@ impl StationActions {
         }
         let actions = Rc::clone(self);
         let dialog = station_dialog(None, move |station| {
-            actions.commit(|stations| upsert_station(stations, station));
+            actions.commit(|stations| upsert_station(stations, station), || {});
         });
         self.present(&dialog.dialog);
     }
@@ -370,12 +376,15 @@ impl StationActions {
         };
         let actions = Rc::clone(self);
         let dialog = station_dialog(Some(&station), move |edited| {
-            actions.commit(|stations| {
-                // An edit never resurrects a station removed meanwhile.
-                if stations.iter().any(|saved| saved.id == edited.id) {
-                    upsert_station(stations, edited);
-                }
-            });
+            actions.commit(
+                |stations| {
+                    // An edit never resurrects a station removed meanwhile.
+                    if stations.iter().any(|saved| saved.id == edited.id) {
+                        upsert_station(stations, edited);
+                    }
+                },
+                || {},
+            );
         });
         self.present(&dialog.dialog);
     }
@@ -394,10 +403,15 @@ impl StationActions {
         let actions = Rc::clone(self);
         let media_keys = station_media_keys(&stations);
         let dialog = remove_confirmation(&stations, move || {
-            (actions.stop_playback)(&media_keys);
-            actions.commit(|saved| {
-                remove_stations(saved, &ids);
-            });
+            // Playback stops only once the removal is saved: a failed save
+            // leaves both the station and what is playing as they were.
+            let stop_playback = Rc::clone(&actions.stop_playback);
+            actions.commit(
+                |saved| {
+                    remove_stations(saved, &ids);
+                },
+                move || stop_playback(&media_keys),
+            );
         });
         self.present(&dialog);
     }

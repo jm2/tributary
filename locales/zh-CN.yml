@@ -72,7 +72,7 @@ radio_stations:
   remove_many_heading: "移除所选电台？"
   remove_many_body: "所选电台将从我的电台中移除。您可以稍后重新添加。"
   empty: "尚未保存任何电台。使用“我的电台”旁的 + 按钮添加。"
-  save_failed: "无法保存您的电台。关闭 Tributary 后更改将丢失。"
+  save_failed: "无法保存您的电台，因此未做任何更改。"
   limit_reached: "我的电台已满。请移除一个电台后再添加。"
 
 # ── Browser ────────────────────────────────────────────────────────
