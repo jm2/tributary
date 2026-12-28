@@ -453,6 +453,7 @@ struct SourceReducerContext {
     toast_overlay: adw::ToastOverlay,
     column_view: gtk::ColumnView,
     app_config: Rc<RefCell<preferences::AppConfig>>,
+    server_credentials: super::remembered_credentials::ServerCredentialsUi,
     invalidate_source_playback: SourcePlaybackInvalidator,
     invalidate_playlist_playback: PlaylistPlaybackInvalidator,
 }
@@ -625,6 +626,7 @@ impl SourceReducerContext {
             toast_overlay: state.toast_overlay.clone(),
             column_view: state.column_view.clone(),
             app_config: state.app_config.clone(),
+            server_credentials: state.server_credentials.clone(),
             invalidate_source_playback,
             invalidate_playlist_playback,
         }
@@ -637,10 +639,16 @@ impl SourceReducerContext {
 /// leaves both the row and the claim untouched. The lifecycle baseline
 /// reducer then owns Saved demotion, final projection clearing, row removal,
 /// and active-source fallback.
+///
+/// Remembered credentials are deleted once the removal committed, after a
+/// remembered Jellyfin session is signed out.
 fn remove_manual_server(
     source_registry: &crate::source_registry::SourceRegistry,
     remote_provenance: &crate::source_registry::ProvenanceClaims,
+    server_credentials: &super::remembered_credentials::ServerCredentialsUi,
+    toast_overlay: &adw::ToastOverlay,
     source_id: crate::architecture::SourceId,
+    server_name: String,
 ) {
     if !remove_saved_server(source_id) {
         tracing::warn!(%source_id, "Could not persist saved server removal");
@@ -654,6 +662,15 @@ fn remove_manual_server(
     ) {
         tracing::warn!(%source_id, "Saved source claim was unavailable after removal");
     }
+    // Queued after every save already admitted; with the claim released, no
+    // later save of this server is admitted.
+    super::remembered_credentials::forget(
+        server_credentials,
+        source_id,
+        server_name,
+        super::remembered_credentials::ForgetReason::ServerRemoved,
+        toast_overlay.clone(),
+    );
 }
 
 fn sidebar_source_by_id(
@@ -954,12 +971,29 @@ fn reconcile_remote_failure(
             == Some(ConnectionIntentKind::PasswordlessDaap)
             && category == crate::source_lifecycle::FailureCategory::AuthenticationRejected
     });
+    // The server rejected credentials remembered in the keyring: they are
+    // stale. Delete them and let the sign-in dialog own the retry.
+    let remembered_reprompt = pending.as_ref().is_some_and(|pending| {
+        super::remembered_credentials::rejects_remembered_credentials(
+            pending.intent_kind_for(source_id, generation),
+            category,
+        )
+    });
 
     if pending.is_some() {
         *context.pending_connection.borrow_mut() = None;
     }
 
     if let Some((index, source)) = row.as_ref() {
+        if remembered_reprompt {
+            glib::MainContext::ref_thread_default().spawn_local(
+                super::remembered_credentials::retire_rejected(
+                    &context.server_credentials,
+                    source,
+                    source_id,
+                ),
+            );
+        }
         if source.clear_connecting_generation(generation) {
             if passwordless_reprompt {
                 source.set_requires_password(true);
@@ -969,10 +1003,10 @@ fn reconcile_remote_failure(
     }
 
     if pending_was_current {
-        if passwordless_reprompt {
+        if passwordless_reprompt || remembered_reprompt {
             if let Some((index, _)) = sidebar_source_by_id(&context.sidebar_store, source_id) {
-                // The exact passwordless intent was rejected. Re-fire selection
-                // only after requires_password=true is visible, so the normal
+                // The exact passwordless or remembered intent was rejected.
+                // Re-fire selection only after the row says so, so the normal
                 // credential dialog owns the retry.
                 context.sidebar_selection.set_selected(index);
             }
@@ -1628,6 +1662,10 @@ pub(crate) fn build_window(
     };
     let server_playlist_coordinator_barrier = server_playlist_coordinator_shutdown.barrier();
     let remote_provenance = crate::source_registry::ProvenanceClaims::default();
+    let (server_credentials, remember_requests) =
+        super::remembered_credentials::ServerCredentialsUi::new(
+            crate::server_credentials::ServerCredentials::native(&rt_handle),
+        );
 
     // ── Load and apply persisted preferences ─────────────────────────
     let (loaded_config, config_set_aside) = preferences::load_config();
@@ -1780,6 +1818,8 @@ pub(crate) fn build_window(
     // row is mapped, which is guaranteed by the build order below).
     let playlist_row_drop: Rc<RefCell<Option<super::context_menu::PlaylistRowDropContext>>> =
         Rc::new(RefCell::new(None));
+    // "Forget Saved Password" requests from a saved server's context menu.
+    let (forget_password_tx, forget_password_rx) = async_channel::unbounded::<String>();
     let (
         sidebar_widget,
         sidebar_store,
@@ -1788,7 +1828,13 @@ pub(crate) fn build_window(
         delete_rx,
         add_button,
         playlist_action_rx,
-    ) = sidebar::build_sidebar(&sources, playlist_row_drop.clone());
+    ) = sidebar::build_sidebar(
+        &sources,
+        playlist_row_drop.clone(),
+        server_credentials
+            .supported()
+            .then(|| forget_password_tx.clone()),
+    );
 
     // Commands are queued synchronously on the GTK thread. Playback and
     // rating producers share one unbounded FIFO so admitted mutations cannot
@@ -2430,6 +2476,7 @@ pub(crate) fn build_window(
             playlist_sidebar_refresh: playlist_sidebar_refresh.clone(),
             source_registry: source_registry.clone(),
             remote_provenance: remote_provenance.clone(),
+            server_credentials: server_credentials.clone(),
             track_store: track_store.clone(),
             master_tracks: master_tracks.clone(),
             source_tracks: source_tracks.clone(),
@@ -2459,6 +2506,7 @@ pub(crate) fn build_window(
         let engine_tx = engine_tx.clone();
         let source_registry = source_registry.clone();
         let remote_provenance = remote_provenance.clone();
+        let server_credentials = server_credentials.clone();
         add_button.connect_clicked(move |_| {
             show_add_server_dialog(
                 &win,
@@ -2467,7 +2515,48 @@ pub(crate) fn build_window(
                 &engine_tx,
                 &source_registry,
                 &remote_provenance,
+                &server_credentials,
             );
+        });
+    }
+
+    // ── Remembered server credentials ───────────────────────────────
+    super::remembered_credentials::spawn_remember_loop(
+        server_credentials.clone(),
+        remember_requests,
+        sidebar_store.clone(),
+        remote_provenance.clone(),
+        toast_overlay.clone(),
+    );
+    {
+        let source_registry = source_registry.clone();
+        let server_credentials = server_credentials.clone();
+        let sidebar_store = sidebar_store.clone();
+        let toast_overlay = toast_overlay.clone();
+        glib::MainContext::default().spawn_local(async move {
+            while let Ok(source_key) = forget_password_rx.recv().await {
+                let Ok(source_id) = source_key.parse::<crate::architecture::SourceId>() else {
+                    tracing::warn!("Ignoring forget for invalid source identity");
+                    continue;
+                };
+                let Some((_, source)) = sidebar_source_by_id(&sidebar_store, source_id)
+                    .filter(|(_, source)| source.manually_added())
+                else {
+                    continue;
+                };
+                // Forgetting signs the server out: a remembered Jellyfin
+                // session is revoked, so the live connection ends first.
+                if source.connected() && source_registry.disconnect(source_id).is_none() {
+                    tracing::warn!("Saved source lifecycle entry was unavailable");
+                }
+                super::remembered_credentials::forget(
+                    &server_credentials,
+                    source_id,
+                    source.name(),
+                    super::remembered_credentials::ForgetReason::Requested,
+                    toast_overlay.clone(),
+                );
+            }
         });
     }
 
@@ -2494,6 +2583,8 @@ pub(crate) fn build_window(
     {
         let source_registry = source_registry.clone();
         let remote_provenance = remote_provenance.clone();
+        let server_credentials = server_credentials.clone();
+        let toast_overlay = toast_overlay.clone();
         let win = window.downgrade();
         let sidebar_store = sidebar_store.clone();
 
@@ -2512,8 +2603,18 @@ pub(crate) fn build_window(
                 };
                 let source_registry = source_registry.clone();
                 let remote_provenance = remote_provenance.clone();
+                let server_credentials = server_credentials.clone();
+                let toast_overlay = toast_overlay.clone();
+                let server_name = source.name();
                 let dialog = super::confirm_dialog::remove_server(&source.name(), move || {
-                    remove_manual_server(&source_registry, &remote_provenance, source_id);
+                    remove_manual_server(
+                        &source_registry,
+                        &remote_provenance,
+                        &server_credentials,
+                        &toast_overlay,
+                        source_id,
+                        server_name,
+                    );
                 });
                 dialog.present(Some(&win));
             }
@@ -2550,6 +2651,7 @@ pub(crate) fn build_window(
         playlist_sidebar_refresh: playlist_sidebar_refresh.clone(),
         source_registry: source_registry.clone(),
         remote_provenance: remote_provenance.clone(),
+        server_credentials: server_credentials.clone(),
         track_store: track_store.clone(),
         master_tracks: master_tracks.clone(),
         source_tracks: source_tracks.clone(),

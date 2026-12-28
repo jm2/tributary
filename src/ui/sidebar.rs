@@ -212,6 +212,31 @@ fn sidebar_row_action(
     action
 }
 
+/// The context menu of a saved server row: forgetting the password it may
+/// have remembered in the system keyring. Other rows have no menu.
+fn saved_server_menu(
+    source: &SourceObject,
+    forget_password_tx: &async_channel::Sender<String>,
+) -> Option<(gio::Menu, gio::SimpleActionGroup)> {
+    if source.is_header() || !source.manually_added() || source.server_url().is_empty() {
+        return None;
+    }
+    let source_key = source.source_id()?.to_string();
+    let menu = gio::Menu::new();
+    let action_group = gio::SimpleActionGroup::new();
+    let action = gio::SimpleAction::new("forget-password", None);
+    let tx = forget_password_tx.clone();
+    action.connect_activate(move |_, _| {
+        let _ = tx.try_send(source_key.clone());
+    });
+    action_group.add_action(&action);
+    menu.append(
+        Some(rust_i18n::t!("sidebar.forget_password").as_ref()),
+        Some("forget-password"),
+    );
+    Some((menu, action_group))
+}
+
 fn playlist_creation_menu() -> gio::Menu {
     let menu = gio::Menu::new();
     menu.append(
@@ -321,6 +346,9 @@ pub fn build_sources() -> Vec<SourceObject> {
 ///   the user clicks its trash button.
 /// * `add_button` is the `+` button for adding manual servers (wired in `window.rs`).
 /// * `playlist_action_rx` emits playlist CRUD actions from the context menu.
+/// * `forget_password_tx`, when provided, gives every saved server row a
+///   context menu whose "Forget Saved Password" emits its stable `SourceId`.
+///   It is `None` on platforms without a native keyring.
 /// * `playlist_row_drop`, when provided, attaches a per-row `DropTarget` to
 ///   every sidebar row during factory setup so drops resolve to the row the
 ///   pointer is on, not the row the keyboard selection last visited. The
@@ -340,6 +368,7 @@ type SidebarBuildOutput = (
 pub fn build_sidebar(
     initial_sources: &[SourceObject],
     playlist_row_drop: Rc<RefCell<Option<super::context_menu::PlaylistRowDropContext>>>,
+    forget_password_tx: Option<async_channel::Sender<String>>,
 ) -> SidebarBuildOutput {
     let store = gio::ListStore::new::<SourceObject>();
     for src in initial_sources {
@@ -368,6 +397,7 @@ pub fn build_sidebar(
         let disconnect_tx_for_setup = disconnect_tx.clone();
         let delete_tx_for_setup = delete_tx.clone();
         let playlist_row_drop_for_setup = playlist_row_drop.clone();
+        let forget_password_for_setup = forget_password_tx.clone();
         factory.connect_setup(move |_, list_item| {
             let list_item = list_item
                 .downcast_ref::<gtk::ListItem>()
@@ -446,6 +476,7 @@ pub fn build_sidebar(
             let tx_for_gesture = tx_for_setup.clone();
             let list_item_for_gesture = list_item.clone();
             let row_box_for_gesture = row_box.clone();
+            let forget_password_for_gesture = forget_password_for_setup.clone();
             let open_menu = Rc::new(move |x: f64, y: f64| -> bool {
                 let pos = list_item_for_gesture.position();
                 let Some(item) = store_for_gesture.item(pos) else {
@@ -459,7 +490,22 @@ pub fn build_sidebar(
                 let is_playlist = src.is_playlist();
                 let is_playlist_header = src.is_playlist_header();
                 if !is_playlist && !is_playlist_header {
-                    return false;
+                    let Some((menu, action_group)) = forget_password_for_gesture
+                        .as_ref()
+                        .and_then(|tx| saved_server_menu(src, tx))
+                    else {
+                        return false;
+                    };
+                    let popover = context_menu::popover_from_menu_model(
+                        &row_box_for_gesture,
+                        &menu,
+                        &action_group,
+                    );
+                    #[allow(clippy::cast_possible_truncation)]
+                    popover
+                        .set_pointing_to(Some(&gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+                    popover.popup();
+                    return true;
                 }
 
                 let tx = tx_for_gesture.clone();
@@ -918,6 +964,31 @@ mod tests {
             receiver.try_recv().is_err(),
             "one click must not enqueue an additional action"
         );
+    }
+
+    #[test]
+    fn only_saved_servers_offer_to_forget_their_password() {
+        let (tx, rx) = async_channel::unbounded();
+        let source_id = crate::architecture::SourceId::random();
+        let saved =
+            SourceObject::manual("Home", "subsonic", "https://music.example.test", source_id);
+        let (menu, actions) = saved_server_menu(&saved, &tx).expect("saved server menu");
+        assert_eq!(menu.n_items(), 1);
+        let label = menu
+            .item_attribute_value(0, "label", Some(gtk::glib::VariantTy::STRING))
+            .and_then(|value| value.str().map(str::to_owned));
+        assert_eq!(
+            label.as_deref(),
+            Some(rust_i18n::t!("sidebar.forget_password").as_ref())
+        );
+        actions.activate_action("forget-password", None);
+        assert_eq!(rx.try_recv().ok(), Some(source_id.to_string()));
+        assert_empty(&rx);
+
+        let discovered = SourceObject::discovered("Nearby", "daap", "http://nearby.local:3689");
+        let header = SourceObject::header("Subsonic", HeaderKind::Subsonic);
+        assert!(saved_server_menu(&discovered, &tx).is_none());
+        assert!(saved_server_menu(&header, &tx).is_none());
     }
 
     #[test]

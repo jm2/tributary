@@ -210,6 +210,12 @@ impl PlexClient {
         Self::new_with_route(server.url.as_str(), &server.access_token, server.route)
     }
 
+    /// A protected copy of the token this client sends to its server, for
+    /// remembering it in the system keyring.
+    pub(crate) fn auth_token(&self) -> crate::credentials::ProtectedString {
+        crate::credentials::ProtectedString::new(self.auth_token.as_str())
+    }
+
     /// The base URL of the Plex server.
     pub fn base_url(&self) -> &Url {
         &self.base_url
@@ -735,6 +741,15 @@ mod tests {
         let origin = Url::parse(origin).expect("route origin");
         AdvertisedHttpRoute::new(&origin, [SocketAddr::from((Ipv4Addr::LOCALHOST, 45_323))])
             .expect("domain route")
+    }
+
+    #[test]
+    fn the_remembered_token_is_the_one_the_client_sends_and_stays_redacted() {
+        let client = PlexClient::new("https://plex.example.test:32400", "plex-token_1")
+            .expect("token client");
+        let token = client.auth_token();
+        assert_eq!(token.expose(), "plex-token_1");
+        assert!(!format!("{token:?}").contains("plex-token_1"));
     }
 
     #[test]

@@ -4073,6 +4073,8 @@ mod tests {
                 crate::ui::playlist_editor::widget_tests::rows_are_labelled_for_the_locale_they_are_built_for();
                 crate::ui::server_dialogs::widget_tests::connect_waits_for_required_credentials();
                 crate::ui::server_dialogs::widget_tests::add_server_keeps_incomplete_input_with_a_reason();
+                crate::ui::server_dialogs::widget_tests::remember_password_is_opt_in_and_honest();
+                crate::ui::server_dialogs::widget_tests::ticking_remember_with_no_keyring_unticks_it_with_the_reason();
                 crate::ui::properties_dialog::widget_tests::editing_a_mixed_field_marks_it_for_clearing();
                 q4_publication_contract_and_bench();
                 factory_swap_preserves_album_filters_and_selection();

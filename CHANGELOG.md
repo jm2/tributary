@@ -13,6 +13,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a pause icon while paused, and shows its text in bold in the accent colour. The mark follows the
   song through sorting, searching and track changes, appears in narrow windows and for radio
   stations, and screen readers announce the row as playing or paused. (#434)
+- **Remember server passwords** — The Add Server dialog and the sign-in dialog of a saved server
+  have a Remember password box, unticked by default. When it's ticked, Tributary keeps what the
+  server needs in the system keyring (Secret Service, Keychain or Credential Manager) and signs in
+  without asking next time. Jellyfin and Plex keep a revocable token instead of the password, and
+  nothing is written to `servers.json`. Right-click a saved server to forget its password;
+  removing the server forgets it too. Without a keyring, or if the server no longer accepts the
+  saved password, Tributary asks for it as before. Not available on Android. (#529)
 
 ### Fixed
 

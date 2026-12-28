@@ -89,7 +89,8 @@ Current: [Last.fm scrobbling](lastfm-scrobbling.md), [equalizer](equalizer.md),
 [source-scoped playlists](source-scoped-playlists.md),
 [Subsonic playlist sync](subsonic-playlist-sync.md),
 [Rhythmbox migration](rhythmbox-migration.md), [ratings](ratings.md),
-[playback history](playback-history.md), [native paths](native-path-authority-design.md), and the
+[playback history](playback-history.md), [native paths](native-path-authority-design.md),
+[remembered server credentials](server-credentials.md), and the
 [release component policy](release-component-policy.md).
 
 Superseded, kept for background: [offline media](offline-media.md) and the

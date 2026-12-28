@@ -91,6 +91,7 @@ mod plex;
 mod radio;
 mod remote_rating_wire;
 mod removable;
+mod server_credentials;
 mod server_playlist_coordinator;
 mod source_lifecycle;
 mod source_registry;

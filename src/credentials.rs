@@ -49,6 +49,18 @@ impl Drop for ProtectedString {
 #[error("protected credential store is unavailable")]
 pub struct NativeStoreUnavailable;
 
+/// Whether this build has a native protected store at all. Platforms without
+/// one (Android) never offer to remember a secret.
+pub const NATIVE_STORE_SUPPORTED: bool = cfg!(any(
+    target_os = "linux",
+    target_os = "windows",
+    target_os = "macos"
+));
+
+// Android reports its own `target_os`, so the Linux store never applies there.
+#[cfg(target_os = "android")]
+const _: () = assert!(!NATIVE_STORE_SUPPORTED);
+
 /// Read one vault entry. `Ok(None)` means the vault answered and holds no
 /// entry for this service and account.
 pub fn read_native_secret(
@@ -81,6 +93,12 @@ pub fn delete_native_secret(service: &str, account: &str) -> Result<(), NativeSt
         Ok(()) | Err(keyring_core::Error::NoEntry) => Ok(()),
         Err(_) => Err(NativeStoreUnavailable),
     }
+}
+
+/// Check that the native vault can be opened right now, without reading or
+/// writing any entry.
+pub fn probe_native_store() -> Result<(), NativeStoreUnavailable> {
+    native_store().map(drop)
 }
 
 fn native_entry(

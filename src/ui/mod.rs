@@ -32,6 +32,7 @@ pub mod playlist_projection;
 pub mod preferences;
 pub mod properties_dialog;
 pub mod radio;
+pub mod remembered_credentials;
 pub mod removable_media;
 mod rhythmbox_migration;
 pub mod root_trust;
