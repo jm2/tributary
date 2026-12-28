@@ -606,6 +606,11 @@ impl LibraryEngine {
                 &scan_write_txn,
             )
             .await;
+            // Once per session: only the startup scan reports, never a
+            // watcher reconciliation, which runs the same scan.
+            if scan_result.is_ok() && !scan_cancellation.is_cancelled() {
+                report_unmatched_legacy_tracks(&db, &tx).await;
+            }
 
             // A missing or temporarily unwatchable root can become available
             // while another root is being enumerated. Retain every successful
@@ -4606,12 +4611,7 @@ async fn initial_scan_shutdown_aware(
         discovery,
         scan_write_txn,
     )
-    .await?;
-    // Once per session: the startup scan is the only one that reports.
-    if !cancellation.is_cancelled() {
-        report_unmatched_legacy_tracks(db, tx).await;
-    }
-    Ok(())
+    .await
 }
 
 /// Tell the user how many tracks the library keeps without a file (#258):
@@ -10872,7 +10872,25 @@ mod tests {
             .collect();
         assert_eq!(indexed, HashSet::from([present, invalid]));
 
+        // A watcher reconciliation runs the startup scan's function, but the
+        // notice is the startup path's alone: it stays once per session.
         let _ = std::iter::from_fn(|| event_rx.try_recv().ok()).count();
+        initial_scan_shutdown_aware(
+            &db,
+            &music_dirs,
+            &event_tx,
+            &test_playlist_sidebar_refresh(),
+            &CancellationToken::new(),
+            &ScanDiscoveryHold::none(),
+            &ScanWriteTxnGate::default(),
+        )
+        .await
+        .expect("reconciliation scan");
+        assert!(
+            !std::iter::from_fn(|| event_rx.try_recv().ok())
+                .any(|event| matches!(event, LibraryEvent::UnmatchedLegacyTracksKept(_))),
+            "a reconciliation repeats no notice"
+        );
         report_unmatched_legacy_tracks(&db, &event_tx).await;
         assert!(matches!(
             event_rx.try_recv(),
