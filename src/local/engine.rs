@@ -6238,17 +6238,12 @@ fn sweep_tag_write_debris(
 }
 
 /// The public path a quarantined original was displaced from, when its name
-/// records the whole original leaf. Quarantine names keep at most 96 bytes of
-/// the leaf, so a longer prefix may be truncated and is not trusted; a lossy
-/// (non-UTF-8) leaf cannot be rebuilt either.
+/// records the whole original leaf exactly, in its native encoding (#258).
+/// Quarantine names keep at most 96 bytes of the leaf, so a longer prefix may
+/// be cut and is not trusted, and a name with U+FFFD may be an older build's
+/// lossy spelling; see [`super::root_authority::quarantined_original_leaf`].
 fn quarantined_public_path(quarantine: &Path) -> Option<PathBuf> {
-    const QUARANTINE_SUFFIX_LEN: usize = ".tributary-replaced-".len() + 32;
-    let name = quarantine.file_name()?.to_str()?;
-    let leaf = name
-        .get(1..name.len().checked_sub(QUARANTINE_SUFFIX_LEN)?)
-        .filter(|leaf| {
-            !leaf.is_empty() && leaf.len() <= 92 && !leaf.contains(char::REPLACEMENT_CHARACTER)
-        })?;
+    let leaf = super::root_authority::quarantined_original_leaf(quarantine.file_name()?)?;
     Some(quarantine.with_file_name(leaf))
 }
 
@@ -19598,6 +19593,39 @@ mod tests {
         );
         // Names are cut at 96 bytes, so a long prefix may be truncated.
         assert_eq!(quarantined_public_path(&quarantine(&"a".repeat(96))), None);
+    }
+
+    /// An original hidden from a name that is not valid UTF-8 goes back to
+    /// that exact name, beside a sibling whose name renders identically
+    /// (#258).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_sweep_restores_an_original_whose_name_is_not_utf8() {
+        use std::os::unix::ffi::OsStrExt;
+
+        let directory = TestDirectory::new("sweep-non-utf8");
+        let public = directory
+            .path()
+            .join(std::ffi::OsStr::from_bytes(b"song\xff.flac"));
+        let sibling = directory
+            .path()
+            .join(std::ffi::OsStr::from_bytes(b"song\xfe.flac"));
+        let hidden = directory.path().join(std::ffi::OsStr::from_bytes(
+            b".song\xff.flac.tributary-replaced-0123456789abcdef0123456789abcdef",
+        ));
+        std::fs::write(&hidden, b"original").expect("write hidden original");
+        std::fs::write(&sibling, b"sibling").expect("write sibling");
+
+        let restored =
+            sweep_tag_write_debris(std::slice::from_ref(&hidden), std::time::SystemTime::now());
+
+        assert_eq!(
+            restored.iter().map(|(path, _)| path).collect::<Vec<_>>(),
+            [&public]
+        );
+        assert_eq!(std::fs::read(&public).expect("read restored"), b"original");
+        assert_eq!(std::fs::read(&sibling).expect("read sibling"), b"sibling");
+        assert!(!hidden.exists());
     }
 
     /// A save interrupted between hiding the original and publishing the

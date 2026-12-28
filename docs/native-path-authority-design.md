@@ -88,7 +88,10 @@ What ships:
   valid UTF-16; a quarantined track counts as unavailable. Download writes
   files named from server metadata, which are always Unicode, and needs no
   change. Rhythmbox migration matches a location only against a track whose
-  exact native path is that text.
+  exact native path is that text. A tag save hides the original under a
+  quarantine name (`root_authority::quarantine_name`) that keeps a short leaf
+  byte for byte, so when a save is interrupted the next scan puts the
+  original back under its exact name; the limits are under "Not done".
 
 Where it departs from the contract, and why:
 
@@ -128,6 +131,13 @@ Not done:
   `main` it linked by display text, which could also pick the wrong file. The
   column, holding the native key that legacy rows never have, fixes both.
 - Rhythmbox import still refuses a location that is not valid UTF-8 (§10).
+- An original hidden by an interrupted tag save is put back only from a
+  quarantine name that keeps its whole leaf (at most 92 bytes) and, when that
+  leaf is valid UTF-8, holds no U+FFFD: builds before #258 spelled a name that
+  is not valid UTF-8 lossily, and the two can't be told apart. Any other
+  original stays under its hidden name, unchanged, until it is moved back by
+  hand. Rebuilding longer names would need a record of the leaf outside the
+  name.
 - A dedicated "file not identified" reason for a quarantined track's playlist
   rows; they use the missing-track reason.
 - On Windows, a track whose name has an unpaired surrogate gets no row URI, so
