@@ -87,9 +87,10 @@ libappindicator / libayatana-appindicator, which would pull GTK 3 into a GTK 4 p
   uncached as ksni does). The watch starts only once the switch is on or Preferences is opened.
   Without a tray, the switch can't be turned on, and its subtitle says the desktop doesn't show
   tray icons and suggests the AppIndicator extension for GNOME. If a tray appears later (an
-  extension is enabled, a panel restarts, or the panel starts after Tributary at login) the icon
-  is shown without a restart. If it goes away, even while the watcher stays, the icon is dropped
-  and a hidden window is shown.
+  extension is enabled, a panel restarts, or the panel starts after Tributary at login) the
+  switch can be turned on, and if it is already on, saved from an earlier session, the icon is
+  shown without a restart. If the tray goes away, even while the watcher stays, the icon is
+  dropped and a hidden window is shown.
 - **Runtime.** ksni is built with its `zruntime` feature, and the watcher monitor with zbus's
   `default-rt`: zbus's own runtime, [zruntime], the one the Secret Service keyring uses too. Every
   D-Bus user is on zbus 6.9 or later, which fixes RUSTSEC-2026-0724 (a message with an unknown
@@ -136,7 +137,7 @@ There's no switch: Android already keeps Tributary playing in the background, an
 | Situation | What happens |
 |-----------|--------------|
 | No `StatusNotifierWatcher` (stock GNOME), or a watcher with no host | The switch is insensitive with an explanation; closing quits. |
-| The watcher or its host appears later | The icon is shown; closing then hides. |
+| The watcher or its host appears later | With the switch already on, the icon is shown and closing then hides. With it off, the switch can now be turned on. |
 | The watcher, or its last host, goes away while hidden | The icon is dropped and the window is shown. |
 | The watcher rejects the item, or Explorer refuses the icon | Logged; the subtitle says the icon couldn't be shown; closing quits. Turning the switch off and on, or a host change, tries again. |
 | Explorer restarts and refuses the icon it had | The icon stops counting as shown at once: a hidden window is shown, the subtitle says the icon couldn't be shown, and closing quits. The add is retried every 2 s, five times, and again at the next Explorer restart; once it succeeds, closing hides again. |
