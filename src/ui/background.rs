@@ -337,7 +337,7 @@ impl Background {
     }
 
     /// Whether the setting is on.
-    #[cfg(test)]
+    #[cfg(all(test, not(target_os = "macos")))]
     fn enabled(&self) -> bool {
         self.0.enabled.get()
     }
@@ -595,13 +595,13 @@ impl Background {
     }
 
     /// Whether the application is held running for a hidden window.
-    #[cfg(test)]
+    #[cfg(all(test, not(target_os = "macos")))]
     fn holds_application(&self) -> bool {
         self.0.hold.borrow().is_some()
     }
 
     /// A sender for the icon's requests, as a backend would get.
-    #[cfg(test)]
+    #[cfg(all(test, not(target_os = "macos")))]
     fn requests(&self) -> async_channel::Sender<TrayRequest> {
         self.0.requests.clone()
     }
