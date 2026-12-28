@@ -57,6 +57,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   scan; Tributary can't tell which file they meant, so they can't be played, and it says how many
   it keeps. (#258)
 
+### Security
+
+- **Desktop message bus on Linux** — Tributary no longer loses its connection to the desktop's
+  message bus, which the tray icon and the system keyring use, when another program sends it a
+  malformed message. Updated the D-Bus library to fix this published flaw (RUSTSEC-2026-0724).
+
 ## [0.8.0] — 2026-12-24
 
 ### Added

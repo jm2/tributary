@@ -3,8 +3,9 @@
 //! The item registers with the watcher under the connection's unique bus
 //! name instead of owning `org.kde.StatusNotifierItem-<pid>-<n>`, so the
 //! Flatpak sandbox needs only `--talk-name=org.kde.StatusNotifierWatcher`
-//! and no `--own-name` wildcard. `ksni` runs the D-Bus service on its own
-//! thread, so its callbacks only forward requests to the GTK main thread.
+//! and no `--own-name` wildcard. `ksni` runs the D-Bus service on zbus's
+//! runtime thread, so its callbacks only forward requests to the GTK main
+//! thread.
 
 use ksni::TrayMethods;
 use tracing::debug;
@@ -22,8 +23,11 @@ struct SniTray {
 }
 
 impl SniTray {
-    fn send(&self, command: TrayCommand) {
-        let request = TrayRequest::with_token(command, ksni::current_xdg_activation_token());
+    /// Forward `command` with the XDG activation token the host sent for the
+    /// event, if any; [`TrayRequest::with_token`] drops one that is not
+    /// plausible.
+    fn send(&self, command: TrayCommand, token: Option<String>) {
+        let request = TrayRequest::with_token(command, token);
         if self.requests.try_send(request).is_err() {
             debug!(?command, "Tray request after the window stopped listening");
         }
@@ -59,8 +63,8 @@ impl ksni::Tray for SniTray {
     }
 
     /// A click on the icon shows or hides the window.
-    fn activate(&mut self, _x: i32, _y: i32) {
-        self.send(TrayCommand::ToggleWindow);
+    fn activate(&mut self, _x: i32, _y: i32, xdg_token: Option<String>) {
+        self.send(TrayCommand::ToggleWindow, xdg_token);
     }
 
     fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
@@ -70,7 +74,7 @@ impl ksni::Tray for SniTray {
                 MenuEntry::Separator => ksni::MenuItem::Separator,
                 MenuEntry::Item { label, command } => ksni::menu::StandardItem {
                     label: escape_mnemonics(&label),
-                    activate: Box::new(move |tray: &mut Self| tray.send(command)),
+                    activate: Box::new(move |tray: &mut Self, token| tray.send(command, token)),
                     ..Default::default()
                 }
                 .into(),
@@ -80,7 +84,7 @@ impl ksni::Tray for SniTray {
 
     /// The watcher monitor reports the watcher leaving; keep the service, so
     /// it registers again when the watcher returns.
-    fn watcher_offline(&self, _reason: ksni::OfflineReason) -> bool {
+    fn tray_unavailable(&self, _reason: ksni::Error) -> bool {
         true
     }
 }
@@ -198,12 +202,13 @@ mod tests {
         assert_eq!(tray.id(), APP_ID);
         assert_eq!(tray.icon_name(), APP_ID);
         assert_eq!(tray.tool_tip().title, "Tributary");
-        tray.activate(0, 0);
+        tray.activate(0, 0, None);
         assert_eq!(
-            received.try_recv().map(|request| request.command),
-            Ok(TrayCommand::ToggleWindow)
+            received.try_recv(),
+            Ok(TrayRequest::new(TrayCommand::ToggleWindow))
         );
-        assert!(tray.watcher_offline(ksni::OfflineReason::No));
+        assert!(tray.tray_unavailable(ksni::Error::NoWatcher));
+        assert!(tray.tray_unavailable(ksni::Error::NoHost));
     }
 
     #[test]
@@ -214,7 +219,7 @@ mod tests {
         let mut commands = Vec::new();
         for item in &menu {
             if let ksni::MenuItem::Standard(item) = item {
-                (item.activate)(&mut tray);
+                (item.activate)(&mut tray, None);
                 commands.push(received.try_recv().expect("a request").command);
             }
         }
@@ -235,9 +240,43 @@ mod tests {
     }
 
     #[test]
+    fn the_hosts_activation_token_goes_with_the_request() {
+        let (mut tray, received) = tray();
+        tray.activate(0, 0, Some("kwin-12345_TIME67890".to_owned()));
+        assert_eq!(
+            received.try_recv(),
+            Ok(TrayRequest {
+                command: TrayCommand::ToggleWindow,
+                activation_token: Some("kwin-12345_TIME67890".to_owned()),
+            })
+        );
+
+        let menu = tray.menu();
+        let ksni::MenuItem::Standard(next) = &menu[4] else {
+            panic!("Next is a standard item");
+        };
+        (next.activate)(&mut tray, Some("menu-token".to_owned()));
+        assert_eq!(
+            received.try_recv(),
+            Ok(TrayRequest {
+                command: TrayCommand::Next,
+                activation_token: Some("menu-token".to_owned()),
+            })
+        );
+
+        // Any session bus peer can send a token; one that is not plausible
+        // is dropped, and the command still goes through.
+        tray.activate(0, 0, Some("not a token".to_owned()));
+        assert_eq!(
+            received.try_recv(),
+            Ok(TrayRequest::new(TrayCommand::ToggleWindow))
+        );
+    }
+
+    #[test]
     fn a_closed_window_drops_requests_quietly() {
         let (tray, received) = tray();
         drop(received);
-        tray.send(TrayCommand::Next);
+        tray.send(TrayCommand::Next, None);
     }
 }

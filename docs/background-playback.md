@@ -65,7 +65,7 @@ or status bar.
 
 The icon is a [StatusNotifierItem] with a [DBusMenu] menu, the protocol that KDE Plasma,
 Cinnamon, Xfce, Waybar and GNOME's AppIndicator extension show. The
-crate is [ksni] 0.3.9 (Unlicense), a pure-Rust implementation over zbus. There is no GTK 3 and no
+crate is [ksni] 0.4 (Unlicense), a pure-Rust implementation over zbus 6. There is no GTK 3 and no
 libappindicator / libayatana-appindicator, which would pull GTK 3 into a GTK 4 process.
 
 - **Name on the bus.** The item is registered under the connection's unique name
@@ -77,20 +77,22 @@ libappindicator / libayatana-appindicator, which would pull GTK 3 into a GTK 4 p
 - **Clicks.** Activating the item (normally a left click) shows or hides the window; the host's
   context menu is the DBusMenu. ksni passes on the XDG activation token the host sends, if any,
   and Tributary sets it as the window's startup ID before presenting it, so Wayland compositors
-  raise the window. Tokens over 256 bytes or with non-printable characters are dropped.
+  raise the window. ksni waits up to 20 ms for a token that a host sends just after the click,
+  as KDE can. Tokens over 256 bytes or with non-printable characters are dropped.
 - **Is there a tray?** Tributary watches for an owner of `org.kde.StatusNotifierWatcher`
   (`NameHasOwner`, then `NameOwnerChanged`). The watch starts only once the switch is on or
   Preferences is opened. Without a watcher, the switch can't be turned on, and its subtitle says
   the desktop doesn't show tray icons and suggests the AppIndicator extension for GNOME. If a
   watcher appears later (an extension is enabled, a panel restarts) the icon is shown without a
   restart. If it goes away, the icon is dropped and a hidden window is shown.
-- **Runtime.** ksni is built with its `async-io` feature, the runtime zbus already uses in
-  Tributary for the Secret Service keyring. Its `tokio` feature would switch every zbus user in
-  the process to Tokio, which the keyring's blocking calls aren't written for. The item is
-  served from ksni's executor thread, never the GTK main thread; menu updates go through one
-  coalescing thread named `tributary-tray`, so a slow host can't hold up the window.
-- **Why 0.3.9.** ksni 0.4 moves to zbus 6, but `zbus-secret-service-keyring-store` 1.x is on zbus
-  5. Moving both to zbus 6 together is a follow-up, so only one zbus is ever built.
+- **Runtime.** ksni is built with its `zruntime` feature, and the watcher monitor with zbus's
+  `default-rt`: zbus's own runtime, [zruntime], the one the Secret Service keyring uses too. Every
+  D-Bus user is on zbus 6.9 or later, which fixes RUSTSEC-2026-0724 (a message with an unknown
+  header field could stop zbus reading its connection), and only one zbus is built. Nothing
+  enables ksni's or zbus's `tokio` feature: with it, zbus would put connections made inside Tokio
+  on Tokio, the keyring's blocking-pool calls included. The item is served from zruntime's
+  helper thread, never the GTK main thread; menu updates go through one coalescing thread named
+  `tributary-tray`, so a slow host can't hold up the window.
 
 ### Windows: notification area
 
@@ -172,6 +174,7 @@ is a follow-up.
 [StatusNotifierItem]: https://www.freedesktop.org/wiki/Specifications/StatusNotifierItem/
 [DBusMenu]: https://github.com/AyatanaIndicators/libdbusmenu/blob/master/libdbusmenu-glib/dbus-menu.xml
 [ksni]: https://crates.io/crates/ksni
+[zruntime]: https://crates.io/crates/zruntime
 [objc2]: https://crates.io/crates/objc2
 [objc2-app-kit]: https://crates.io/crates/objc2-app-kit
 [objc2-foundation]: https://crates.io/crates/objc2-foundation
