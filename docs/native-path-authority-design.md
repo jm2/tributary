@@ -136,8 +136,11 @@ Not done:
   leaf is valid UTF-8, holds no U+FFFD: builds before #258 spelled a name that
   is not valid UTF-8 lossily, and the two can't be told apart. Any other
   original stays under its hidden name, unchanged, until it is moved back by
-  hand. Rebuilding longer names would need a record of the leaf outside the
-  name.
+  hand. Meanwhile a full scan finds the track gone and deletes its row, with
+  its rating and play history; once moved back, the file is indexed as a new
+  track. `main` had the same gap for more names, since it put back no name
+  that is not valid UTF-8. Rebuilding longer names would need a record of the
+  leaf outside the name.
 - A dedicated "file not identified" reason for a quarantined track's playlist
   rows; they use the missing-track reason.
 - On Windows, a track whose name has an unpaired surrogate gets no row URI, so
