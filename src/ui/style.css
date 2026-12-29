@@ -39,6 +39,18 @@
     padding: 4px;
 }
 
+/* Now playing in the header bar (see src/ui/header_bar.rs). Like
+ * AdwWindowTitle, it may reach into the header's padding and its second
+ * line is smaller, so two lines fit a header of the standard height. */
+headerbar .now-playing {
+    margin-top: -6px;
+    margin-bottom: -6px;
+    min-height: 12px;
+}
+.now-playing-detail {
+    font-size: smaller;
+}
+
 /* Progress scrubber — thinner track */
 .progress-scrubber trough {
     min-height: 4px;
@@ -94,4 +106,16 @@ searchentry {
 }
 .player-bar > .toolbar {
     padding: 0;
+}
+
+/* The playing row in the track list (see src/ui/playing_row.rs): its marker
+ * and text take the accent colour, and its text is bold. */
+.playing-marker,
+label.playing-row,
+menubutton.playing-row > button {
+    color: @accent_color;
+}
+label.playing-row,
+menubutton.playing-row > button {
+    font-weight: bold;
 }

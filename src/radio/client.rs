@@ -470,7 +470,7 @@ fn mirror_candidates(mut discovered: Vec<String>) -> Vec<Url> {
         .collect()
 }
 
-fn public_http_client() -> Result<reqwest::Client, RadioClientError> {
+pub(super) fn public_http_client() -> Result<reqwest::Client, RadioClientError> {
     crate::http_security::public_client_builder()
         .user_agent(USER_AGENT)
         .timeout(REQUEST_TIMEOUT)
@@ -478,7 +478,7 @@ fn public_http_client() -> Result<reqwest::Client, RadioClientError> {
         .map_err(|_| RadioClientError::ClientConstruction)
 }
 
-async fn send_bounded(
+pub(super) async fn send_bounded(
     client: &reqwest::Client,
     url: Url,
     timeout: Duration,
@@ -497,7 +497,7 @@ async fn send_bounded(
     Ok(response)
 }
 
-async fn read_bounded(
+pub(super) async fn read_bounded(
     response: reqwest::Response,
     maximum: u64,
     timeout: Duration,
@@ -533,7 +533,10 @@ pub(super) fn validated_public_stream_url(value: &str) -> Result<Url, RadioClien
         return Err(RadioClientError::InvalidResponse);
     }
     let url = Url::parse(value).map_err(|_| RadioClientError::InvalidResponse)?;
-    if !url.cannot_be_a_base()
+    // Parsing percent-encodes, so the normalized spelling, which is what is
+    // stored and validated again later, can be longer than `value`.
+    if url.as_str().len() <= MAX_PUBLIC_STREAM_URL_BYTES
+        && !url.cannot_be_a_base()
         && matches!(url.scheme(), "http" | "https")
         && url.host_str().is_some()
         && url.username().is_empty()

@@ -24,6 +24,7 @@ Tributary provides a unified interface for managing and streaming music from mul
 | SQLite persistence (`SeaORM`) | ✅ |
 | GStreamer audio playback (`playbin3`) | ✅ |
 | MPRIS / SMTC / macOS Now Playing integration (`souvlaki`) | ✅ |
+| Background playback with a tray / menu bar icon | ✅ Optional, off by default |
 | Playback controls (play/pause, next/prev, seek, volume) | ✅ |
 | Ten-band equalizer with presets, preamp, and clip protection | ✅ Local output only |
 | Shuffle & repeat (off / all / one) with persistence | ✅ |
@@ -38,9 +39,10 @@ Tributary provides a unified interface for managing and streaming music from mul
 | Password-only auth dialog (DAAP) | ✅ |
 | Regular discovery refresh (add/remove servers dynamically) | ✅ |
 | Manual server addition/deletion with `servers.json` persistence | ✅ |
-| Internet Radio (Top Clicked, Top Voted, Stations Near Me) | ✅ |
+| Opt-in remembered server passwords in the system keyring | ✅ Not on Android |
+| Internet Radio (Top Clicked, Top Voted, Stations Near Me, My Stations) | ✅ |
 | Tiered geo-location (geo-distance → state → country) | ✅ |
-| Column drag-and-drop reordering with persistence | ✅ |
+| Column drag-and-drop reordering and resizing with persistence | ✅ |
 | Regular & smart playlists (iTunes-style rules) | ✅ Regular playlists may include remote tracks |
 | Drag and drop tracks onto playlists | ✅ |
 | Drag tracks out to a file manager | ✅ Copies local library files only |
@@ -52,6 +54,7 @@ Tributary provides a unified interface for managing and streaming music from mul
 | MusicBrainz auto-fill lookup | ✅ |
 | Keyboard shortcut: `Ctrl+F` / `Cmd+F` to search | ✅ |
 | Jump to the playing track (`Ctrl+J` / `Cmd+J`, or click the title) | ✅ |
+| Playing track marked in the track list (play/pause icon, accent text) | ✅ |
 | XDG music directory support (non-English locales) | ✅ |
 | Network connection guard (prevents duplicate auth) | ✅ |
 | i18n/l10n framework (13 languages, auto locale detection) | ✅ |
@@ -566,7 +569,7 @@ src/
 ├── daap/                   # DAAP client, DMAP binary parser, and MediaBackend impl
 ├── lastfm/                 # Last.fm client, credential vault, scrobble queue, and runtime
 ├── device/                 # Mounted removable-device discovery through GIO
-├── radio/                  # Radio-Browser client, geolocation, and source adapter
+├── radio/                  # Radio-Browser client, geolocation, source adapter, saved stations, station-playlist parser
 └── ui/
     ├── window.rs           # Main window orchestration (GTK lifecycle + event wiring)
     ├── window_state.rs     # Shared WindowState struct
@@ -601,6 +604,7 @@ src/
     ├── album_art.rs        # Album art extraction (embedded tags + remote fetch)
     ├── persistence.rs      # Settings persistence (sort, shuffle, repeat, CSS)
     ├── radio.rs            # Radio-specific UI helpers
+    ├── radio_stations.rs   # My Stations dialogs, actions + radio_stations.json persistence
     ├── win32_snap.rs       # Windows 11 Snap Layout support
     ├── style.css           # Custom CSS overrides
     └── objects/            # GObject wrappers for tracks, sources, and browser items
@@ -635,6 +639,10 @@ panes** above the tracklist to filter by Genre → Artist → Album, or browse t
 In the folder pane, double-click a root or directory to descend (Enter works on the focused row
 too), and use the `…` row to go back up one level.
 Click any column header to sort; click again to reverse; click a third time to clear the sort.
+Drag the edge of a column header to resize the column, or the header itself to move the column.
+Tributary remembers column widths and order, and the internet radio lists keep widths of their own.
+Drag the dividers beside the sidebar and below the browser to resize them; Tributary remembers
+where they are.
 
 Drag selected tracks into a file manager window to copy their files there. Only tracks from your
 local library offer files: if the selection includes a server, radio, or removable-media track,
@@ -669,9 +677,17 @@ entries when Tributary sees the rename while it is running on Linux or Windows. 
 changes made while Tributary is closed, a renamed file is treated as a new track.
 
 On Linux and other Unix systems a file name can contain bytes that aren't valid UTF-8, such as
-Latin-1 names copied from an older system. Tributary can't store those names exactly, so it skips
-those audio files and shows how many it skipped; rename them to UTF-8 names to add them. XSPF
-imports skip, and count, entries that point at such names.
+Latin-1 names copied from an older system. Tributary stores every name exactly as it is on disk,
+so these files are indexed, played, renamed and tag-edited like any other, and XSPF playlists
+export and import them losslessly. An imported entry for such a file that isn't in the library yet
+links to exactly that file once it is. The track list shows the invalid bytes as `�`, so two
+such names can look the same there while staying separate tracks.
+
+Earlier versions stored these names only approximately. When you upgrade, a track stored that way
+is kept with its rating, play count, history and playlist entries, but it can't be played and
+leaves the library list, because Tributary can't tell which file it meant; its playlist entries
+show as unavailable. The file itself is indexed again as a new track. After its first scan each
+time it starts, Tributary says how many such tracks it keeps.
 
 ### Browsing Removable Media
 
@@ -710,7 +726,7 @@ Copying does not start automatically when a device is plugged in.
 
 Remote servers are discovered automatically via mDNS (DAAP, Subsonic, Plex) and UDP broadcast (Jellyfin). Discovered servers appear in the sidebar — click one to connect. Password-protected DAAP shares show a lock icon; passwordless shares connect with a single click.
 
-To manually add a server, click the **+** button in the sidebar toolbar and enter the server type (Subsonic, Jellyfin, or Plex), URL, and credentials. Manually-added servers are persisted across launches (credentials are entered in the UI only — they are not stored on disk).
+To manually add a server, click the **+** button in the sidebar toolbar and enter the server type (Subsonic, Jellyfin, or Plex), URL, and credentials. Manually-added servers are persisted across launches. Credentials are never written to `servers.json` or any other file: by default you enter them in the UI each time. If you tick **Remember password** when adding a server or signing in to it, Tributary keeps what that server needs in your operating system's keyring (Secret Service on Linux, Keychain on macOS, Credential Manager on Windows) and signs in without asking next time. Jellyfin and Plex keep a revocable token, not your password. Right-click a saved server and choose **Forget Saved Password** to delete it; removing the server deletes it too. Without a keyring, Tributary asks each time. See [remembered server credentials](docs/server-credentials.md).
 
 ### Downloading Remote Tracks
 
@@ -742,6 +758,17 @@ answer; every service it contacts receives your public IP address. The approxima
 country, and region that come back are sent to Radio-Browser to find nearby stations. Choosing
 **No Thanks** is remembered, while closing the prompt asks again next time. You can turn the
 location lookup on or off at any time under **Privacy** in Preferences.
+
+**My Stations** keeps stations you add yourself. Click **+** beside it, or right-click it and
+choose **Add Station…**, then enter a name and the station's address. The address can be the
+stream itself or a station playlist ending in `.pls`, `.m3u`, `.m3u8`, `.xspf` or `.asx`; it
+must start with `http://` or `https://` and can't contain a user name or password. Right-click
+a saved station to edit it or remove it; removing a station that is playing or queued stops
+playback. Tributary contacts the address only when you play the station. It reads a playlist
+file (up to 64 KiB) to find the stream, plays the first entry that is a web address, and doesn't
+follow a playlist that names another playlist. A playlist from the internet can't send playback
+to an address on your own network. Stations are saved in `radio_stations.json` in Tributary's data
+folder. The [design note](docs/custom-radio-stations.md) has the details.
 
 ### Searching Your Library
 
@@ -881,13 +908,36 @@ volume. Packaged Windows and macOS builds follow changes to the system default a
 - **Volume** — drag the volume slider (cubic perceptual curve)
 - **Jump to the playing track** — click the song's title in the header bar, press `Ctrl+J` /
   `Cmd+J`, or choose **Jump to Playing Track** in the main menu to scroll the track list back to
-  the playing song and select it
+  the playing song and select it. The playing song's row is marked with a play icon (a pause icon
+  while paused) and accent-coloured bold text, and screen readers announce it as playing or paused
 
 A local track with a known duration counts as played once half of it has been heard (capped at
 four minutes); tracks with no known duration use a more conservative rule described in the
 [playback-history contract](docs/playback-history.md). Play counts and last-played times feed the
 **Recently Played** and **Top 25 Most Played** smart playlists, which refresh without restarting
 Tributary. Remote, radio, and removable tracks are not counted.
+
+### Background Playback
+
+Turn on **Show in System Tray** (**Show in Menu Bar** on macOS) under **Background Playback** in
+Preferences, and Tributary shows an icon there. Closing the window then hides it, and the music
+keeps playing. Click the icon (on macOS, choose **Show Tributary** from its menu), or launch
+Tributary again, to bring the window back. The icon's menu also has **Play/Pause**, **Previous**,
+**Next** and **Quit Tributary**. To quit, use that menu, **Quit** in the main menu, `Ctrl+Q` /
+`Cmd+Q`, or your desktop's media controls. The switch is off by default, and while it's off
+closing the window quits Tributary, as before.
+
+- **Linux** — the icon needs a desktop that shows tray icons (StatusNotifierItem), such as KDE
+  Plasma, Cinnamon or Xfce. GNOME needs the
+  [AppIndicator extension](https://extensions.gnome.org/extension/615/appindicator-support/).
+  Without one the switch says so, and closing the window still quits; if the tray goes away while
+  the window is hidden, the window comes back.
+- **Windows** — the icon is in the notification area. Windows may tuck it into the overflow
+  menu by the clock; drag it out to keep it in view.
+- **macOS** — the icon is a music note in the menu bar. The Dock icon stays while Tributary runs.
+- **Android** — there's no switch: Tributary already keeps playing in the background.
+
+[Background playback](docs/background-playback.md) explains how it works on each platform.
 
 ### Keyboard Shortcuts
 
@@ -896,12 +946,16 @@ Tributary. Remote, radio, and removable tracks are not counted.
 | `Ctrl+F` / `Cmd+F` | Focus search bar |
 | `Ctrl+J` / `Cmd+J` | Jump to the playing track |
 | `Escape` | Clear the search |
-| `Shift+F10` / `Menu` | Open the tracklist context menu |
+| `Shift+F10` / `Menu` | Open the tracklist context menu (on a Mac laptop, `Shift+fn+F10`) |
+| Control-click (macOS) | Open the context menu of a track or a sidebar item |
+| `Ctrl+,` / `Cmd+,` | Open Preferences |
+| `Ctrl+W` / `Cmd+W` | Close the window, or the dialog in front of it |
+| `Cmd+M` (macOS) | Minimize the window |
 | `Ctrl+Q` / `Cmd+Q` | Quit |
 
 ### Preferences
 
-Open **Preferences** from the hamburger menu (☰) to:
+Open **Preferences** from the hamburger menu (☰), or with `Ctrl+,` / `Cmd+,`, to:
 - Change the local music library folders (supports multiple directories). On Linux and macOS a
   folder may be a symbolic link to another location; its tracks keep the path you added. Symbolic
   links inside a library folder are not followed. Removing a folder forgets its tracks, with their
@@ -909,8 +963,9 @@ Open **Preferences** from the hamburger menu (☰) to:
 - Reauthorize a library folder
 - Choose the folder that downloaded tracks are saved to (see [Downloading Remote Tracks](#downloading-remote-tracks))
 - Toggle browser panes (Genre, Artist, Album, Folder) and choose the Album pane's artwork size
-- Show/hide tracklist columns
+- Show/hide tracklist columns, or reset their visibility, order, and widths to the defaults
 - Turn the location lookup for Stations Near Me on or off (see [Internet Radio](#internet-radio))
+- Keep playing after closing the window (see [Background Playback](#background-playback))
 - Import ratings, play counts, and playlists from Rhythmbox (see
   [Importing from Rhythmbox](#importing-from-rhythmbox))
 

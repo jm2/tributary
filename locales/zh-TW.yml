@@ -2,9 +2,9 @@
 app:
   not_playing: "未在播放"
   scanning: "正在掃描音樂庫…"
-  unsupported_file_names_skipped:
-    one: "已略過 %{count} 個音訊檔案：檔案名稱不是有效的 UTF-8"
-    other: "已略過 %{count} 個音訊檔案：檔案名稱不是有效的 UTF-8"
+  unmatched_tracks_kept:
+    one: "%{count} 首曲目無法播放：早期版本未準確儲存其檔案名稱。播放記錄和評分已保留。"
+    other: "%{count} 首曲目無法播放：早期版本未準確儲存其檔案名稱。播放記錄和評分已保留。"
   live: "直播"
 
 # ── Header bar ─────────────────────────────────────────────────────
@@ -41,17 +41,39 @@ sidebar:
   top_clicked: "最熱門"
   top_voted: "最高評分"
   stations_near_me: "附近電台"
+  my_stations: "我的電台"
   playlists: "播放清單"
   devices: "裝置"
   usb_device: "USB 裝置"
   add_server: "新增伺服器"
   remove_server: "移除伺服器"
+  forget_password: "忘記已儲存的密碼"
   disconnect: "中斷連線"
   new_playlist_menu: "新建播放清單"
   new_smart_playlist_menu: "新建智慧播放清單"
   rename: "重新命名"
   delete: "刪除"
   edit_smart_playlist: "編輯智慧播放清單…"
+
+# ── My Stations (saved internet radio) ────────────────────────────
+radio_stations:
+  add_menu: "新增電台…"
+  add_heading: "新增電台"
+  edit_heading: "編輯電台"
+  edit_menu: "編輯電台…"
+  remove_menu: "從我的電台中移除"
+  dialog_body: "輸入串流位址，或電台播放清單（.pls、.m3u、.m3u8、.xspf 或 .asx）的位址。"
+  name_placeholder: "電台名稱"
+  url_placeholder: "串流或播放清單位址"
+  name_invalid: "請輸入不超過 %{count} 個字元的名稱。"
+  url_invalid: "請輸入不含使用者名稱、密碼或 #片段的 http:// 或 https:// 位址。"
+  remove_heading: "移除電台？"
+  remove_body: "「%{name}」將從我的電台中移除。您可以稍後重新新增。"
+  remove_many_heading: "移除所選電台？"
+  remove_many_body: "所選電台將從我的電台中移除。您可以稍後重新新增。"
+  empty: "尚未儲存任何電台。使用「我的電台」旁的 + 按鈕新增。"
+  save_failed: "無法儲存您的電台，因此未做任何變更。"
+  limit_reached: "我的電台已滿。請移除一個電台後再新增。"
 
 # ── Browser ────────────────────────────────────────────────────────
 browser:
@@ -91,6 +113,11 @@ columns:
   country: "國家"
   state_province: "縣市"
 
+# ── Tracklist rows ─────────────────────────────────────────────────
+tracklist:
+  playing: "正在播放"
+  paused: "已暫停"
+
 # ── Track ratings ─────────────────────────────────────────────
 ratings:
   unrated: "未評分"
@@ -116,6 +143,15 @@ preferences:
   devices: "裝置"
   scan_local_devices_title: "掃描已掛載的裝置"
   scan_local_devices_subtitle: "列出並掃描已掛載的磁碟機和共用（如 USB 磁碟機和網路掛載）中的音樂。"
+  # Preferences → Background Playback (#436). Linux and Windows say tray;
+  # macOS says menu bar.
+  background_playback: "背景播放"
+  tray_title: "在系統匣中顯示"
+  menu_bar_title: "在選單列中顯示"
+  tray_subtitle: "關閉視窗後 Tributary 會繼續播放。使用系統匣圖示可重新顯示視窗或結束。"
+  menu_bar_subtitle: "關閉視窗後 Tributary 會繼續播放。使用選單列圖示可重新顯示視窗或結束。"
+  tray_unavailable: "此桌面不顯示系統匣圖示，因此關閉視窗會結束 Tributary。在 GNOME 中，AppIndicator 擴充功能可加入系統匣圖示。"
+  tray_failed: "無法顯示圖示，因此關閉視窗會結束 Tributary。"
   chromecast: "Chromecast"
   cast_fixed_port_title: "使用固定連接埠"
   cast_fixed_port_subtitle: "Chromecast 裝置會透過此連接埠連線取得音訊，因此只需一條防火牆規則即可放行。若要在投放時套用變更，請切換到其他輸出後再切換回來。"
@@ -175,6 +211,12 @@ dialogs:
   missing_server_url: "請輸入有效的伺服器位址，例如 https://music.example.com。"
   missing_username: "請輸入使用者名稱。"
   missing_password: "請輸入密碼。"
+  remember_password: "記住密碼"
+  remember_password_unavailable: "系統鑰匙圈無法使用，因此無法記住此密碼。"
+  remembered_password_not_saved: "無法將「%{name}」的密碼儲存到系統鑰匙圈。"
+  remembered_password_forgotten: "已移除「%{name}」已儲存的密碼。"
+  remembered_password_none: "「%{name}」沒有已儲存的密碼。"
+  remembered_password_not_removed: "無法存取系統鑰匙圈，因此「%{name}」可能已儲存的密碼未被移除。"
   new_playlist_heading: "新建播放清單"
   playlist_name: "播放清單名稱"
   rename_playlist_heading: "重新命名播放清單"
@@ -223,7 +265,6 @@ playlist_io:
   import_success_heading: "已匯入 XSPF 播放清單"
   import_warning_heading: "已匯入 XSPF 播放清單，但有警告"
   import_success_body: "已匯入「%{name}」。\n\n已配對：%{matched}\n未配對（已保留）：%{unmatched}\n失敗（未匯入）：%{failed}"
-  import_skipped_unsupported_names: "已略過（檔案名稱不是有效的 UTF-8）：%{count}"
   import_failed_heading: "無法匯入 XSPF 播放清單"
   import_rollback_body: "%{error}\n\n未提交播放清單或任何項目；所有資料庫變更均已回復。"
   import_worker_failed_body: "匯入程序在回報結果前已停止：%{error}\n\n未顯示任何已提交的播放清單。"
@@ -665,6 +706,12 @@ rhythmbox_migration:
       automatic_rating_semantics: "無法精確表示自動播放清單的評分規則"
       invalid_occurrence: "項目中沒有可用的本機檔案位置"
       unmatched_occurrence: "項目將保留為未配對路徑"
+
+# The tray (menu bar on macOS) icon's menu. Labels carry no mnemonics.
+tray:
+  show_window: "顯示 Tributary"
+  hide_window: "隱藏 Tributary"
+  quit: "結束 Tributary"
 
 # ── Equalizer ──────────────────────────────────────────────────────
 equalizer:

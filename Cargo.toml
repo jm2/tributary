@@ -130,7 +130,8 @@ souvlaki = "0.9"
 # Windows-only: GDK4 Win32 backend (HWND extraction for souvlaki SMTC)
 [target.'cfg(target_os = "windows")'.dependencies]
 gdk4-win32 = "0.11"
-windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Security_Authorization", "Win32_Storage_FileSystem"] }
+# Graphics_Gdi, LibraryLoader, Shell and WindowsAndMessaging: the tray icon.
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_LibraryLoader", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 windows-native-keyring-store = "1.1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -141,9 +142,23 @@ apple-native-keyring-store = { version = "1", features = ["keychain"] }
 # native runtime.
 block2 = { version = "0.6.2", default-features = false, features = ["alloc"] }
 objc2-core-audio = { version = "0.3.2", default-features = false, features = ["AudioHardware", "block2", "dispatch2", "objc2"] }
+# The menu bar icon: an NSStatusItem with a menu.
+objc2 = "0.6.2"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "objc2-core-foundation", "NSButton", "NSControl", "NSImage", "NSMenu", "NSMenuItem", "NSResponder", "NSStatusBar", "NSStatusBarButton", "NSStatusItem", "NSView"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSObject", "NSString"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-zbus-secret-service-keyring-store = { version = "2", default-features = false, features = ["crypto-rust", "rt-default"] }
+# Every D-Bus user here (the Secret Service store, the tray icon with its
+# DBusMenu, and the watch for a desktop that shows one) is on zbus 6.9 or
+# later (RUSTSEC-2026-0724) and runs on zbus's own zruntime runtime
+# (`default-rt`, `rt-default` and `zruntime` below). None may enable a `tokio`
+# or `rt-tokio` feature: that would move zbus connections made inside Tokio,
+# the keyring's blocking-pool calls included, onto Tokio. The keyring's
+# session encryption stays on the pure-Rust `crypto-rust` backend. The watch
+# uses only zbus's client API (`proxy`, for `fdo::DBusProxy`).
+zbus-secret-service-keyring-store = { version = "2", default-features = false, features = ["rt-default", "crypto-rust"] }
+ksni = { version = "0.4", default-features = false, features = ["zruntime"] }
+zbus = { version = "6.9", default-features = false, features = ["default-rt", "proxy"] }
 
 # src/android.rs: the Java VM, and the certificate verifier reqwest uses.
 [target.'cfg(target_os = "android")'.dependencies]

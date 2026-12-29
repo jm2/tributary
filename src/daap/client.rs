@@ -898,7 +898,7 @@ mod tests {
             );
             assert!(daap_request.endpoint().query().is_none());
             let daap_case =
-                ProtectedStreamCase::new(daap_request, "/share/databases/1/items/7.flac")
+                ProtectedStreamCase::new("DAAP", daap_request, "/share/databases/1/items/7.flac")
                     .with_query_pair("session-id", "42")
                     .with_required_header(
                         ACCEPT,
@@ -951,7 +951,7 @@ mod tests {
                 .any(|(_, value)| value.contains(&password)));
 
             let subsonic_case =
-                ProtectedStreamCase::new(subsonic_request, "/share/rest/stream.view")
+                ProtectedStreamCase::new("Subsonic", subsonic_request, "/share/rest/stream.view")
                     .with_query_pair("id", song_id)
                     .with_query_pair("v", "1.16.1")
                     .with_query_pair("c", "Tributary")

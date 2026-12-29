@@ -57,11 +57,13 @@ use super::window_state::WindowState;
 const DEFAULT_WIDTH: i32 = 1400;
 const DEFAULT_HEIGHT: i32 = 850;
 
-/// Sidebar paned default position (px from left).
-const SIDEBAR_POS: i32 = 200;
+/// Sidebar paned default position (px from left): room for a playlist name
+/// of about 25 characters. `window.json` keeps the user's own.
+const SIDEBAR_POS: i32 = 240;
 
-/// Browser paned default position (px from top of right content area).
-const BROWSER_POS: i32 = 220;
+/// Browser paned default position (px from top of right content area):
+/// about six rows in each pane. `window.json` keeps the user's own.
+const BROWSER_POS: i32 = 260;
 
 type SharedAudioOutput = Rc<RefCell<Box<dyn AudioOutput>>>;
 type PlaybackUiReset = Rc<dyn Fn()>;
@@ -451,6 +453,7 @@ struct SourceReducerContext {
     toast_overlay: adw::ToastOverlay,
     column_view: gtk::ColumnView,
     app_config: Rc<RefCell<preferences::AppConfig>>,
+    server_credentials: super::remembered_credentials::ServerCredentialsUi,
     invalidate_source_playback: SourcePlaybackInvalidator,
     invalidate_playlist_playback: PlaylistPlaybackInvalidator,
 }
@@ -623,6 +626,7 @@ impl SourceReducerContext {
             toast_overlay: state.toast_overlay.clone(),
             column_view: state.column_view.clone(),
             app_config: state.app_config.clone(),
+            server_credentials: state.server_credentials.clone(),
             invalidate_source_playback,
             invalidate_playlist_playback,
         }
@@ -635,10 +639,16 @@ impl SourceReducerContext {
 /// leaves both the row and the claim untouched. The lifecycle baseline
 /// reducer then owns Saved demotion, final projection clearing, row removal,
 /// and active-source fallback.
+///
+/// Remembered credentials are deleted once the removal committed, after a
+/// remembered Jellyfin session is signed out.
 fn remove_manual_server(
     source_registry: &crate::source_registry::SourceRegistry,
     remote_provenance: &crate::source_registry::ProvenanceClaims,
+    server_credentials: &super::remembered_credentials::ServerCredentialsUi,
+    toast_overlay: &adw::ToastOverlay,
     source_id: crate::architecture::SourceId,
+    server_name: String,
 ) {
     if !remove_saved_server(source_id) {
         tracing::warn!(%source_id, "Could not persist saved server removal");
@@ -652,6 +662,15 @@ fn remove_manual_server(
     ) {
         tracing::warn!(%source_id, "Saved source claim was unavailable after removal");
     }
+    // Queued after every save already admitted; with the claim released, no
+    // later save of this server is admitted.
+    super::remembered_credentials::forget(
+        server_credentials,
+        source_id,
+        server_name,
+        super::remembered_credentials::ForgetReason::ServerRemoved,
+        toast_overlay.clone(),
+    );
 }
 
 fn sidebar_source_by_id(
@@ -831,7 +850,7 @@ fn clear_remote_projection(
     display_local_fallback(context, &source_key);
 }
 
-/// Revoke every Radio-Browser projection together because all three lanes
+/// Revoke every built-in radio projection together because all lanes
 /// share one source epoch and one playback authority.
 fn clear_radio_projections(context: &SourceReducerContext) {
     let source_id = crate::architecture::SourceId::radio_browser();
@@ -841,11 +860,7 @@ fn clear_radio_projections(context: &SourceReducerContext) {
         let active = context.active_source_key.borrow();
         super::radio::is_radio_backend(&active).then(|| active.clone())
     };
-    for key in [
-        super::radio::TOP_CLICK_SOURCE_KEY,
-        super::radio::TOP_VOTE_SOURCE_KEY,
-        super::radio::NEARME_SOURCE_KEY,
-    ] {
+    for key in super::radio::RADIO_SOURCE_KEYS {
         context.source_navigation.borrow_mut().invalidate_key(key);
         context.source_tracks.borrow_mut().remove(key);
     }
@@ -952,12 +967,29 @@ fn reconcile_remote_failure(
             == Some(ConnectionIntentKind::PasswordlessDaap)
             && category == crate::source_lifecycle::FailureCategory::AuthenticationRejected
     });
+    // The server rejected credentials remembered in the keyring: they are
+    // stale. Delete them and let the sign-in dialog own the retry.
+    let remembered_reprompt = pending.as_ref().is_some_and(|pending| {
+        super::remembered_credentials::rejects_remembered_credentials(
+            pending.intent_kind_for(source_id, generation),
+            category,
+        )
+    });
 
     if pending.is_some() {
         *context.pending_connection.borrow_mut() = None;
     }
 
     if let Some((index, source)) = row.as_ref() {
+        if remembered_reprompt {
+            glib::MainContext::ref_thread_default().spawn_local(
+                super::remembered_credentials::retire_rejected(
+                    &context.server_credentials,
+                    source,
+                    source_id,
+                ),
+            );
+        }
         if source.clear_connecting_generation(generation) {
             if passwordless_reprompt {
                 source.set_requires_password(true);
@@ -967,10 +999,10 @@ fn reconcile_remote_failure(
     }
 
     if pending_was_current {
-        if passwordless_reprompt {
+        if passwordless_reprompt || remembered_reprompt {
             if let Some((index, _)) = sidebar_source_by_id(&context.sidebar_store, source_id) {
-                // The exact passwordless intent was rejected. Re-fire selection
-                // only after requires_password=true is visible, so the normal
+                // The exact passwordless or remembered intent was rejected.
+                // Re-fire selection only after the row says so, so the normal
                 // credential dialog owns the retry.
                 context.sidebar_selection.set_selected(index);
             }
@@ -1114,6 +1146,11 @@ fn publish_radio_view(
             &context.status_label,
             &context.column_view,
         );
+        if objects.is_empty() && source_key == super::radio::MY_STATIONS_SOURCE_KEY {
+            context
+                .status_label
+                .set_text(&rust_i18n::t!("radio_stations.empty"));
+        }
     }
 }
 
@@ -1626,6 +1663,10 @@ pub(crate) fn build_window(
     };
     let server_playlist_coordinator_barrier = server_playlist_coordinator_shutdown.barrier();
     let remote_provenance = crate::source_registry::ProvenanceClaims::default();
+    let (server_credentials, remember_requests) =
+        super::remembered_credentials::ServerCredentialsUi::new(
+            crate::server_credentials::ServerCredentials::native(&rt_handle),
+        );
 
     // ── Load and apply persisted preferences ─────────────────────────
     let (loaded_config, config_set_aside) = preferences::load_config();
@@ -1740,6 +1781,14 @@ pub(crate) fn build_window(
         .build();
     hb.header.pack_end(&scan_spinner);
 
+    // ── Load saved radio stations ("My Stations") ───────────────────
+    // The registry publishes them when the My Stations view is opened.
+    {
+        let (stations, stations_set_aside) = super::radio_stations::load_saved_stations();
+        set_aside_settings.extend(stations_set_aside);
+        source_registry.set_custom_stations(stations);
+    }
+
     // ── Load saved outputs into the output selector popover ──────────
     {
         let (saved_outputs, outputs_set_aside) = load_saved_outputs_reporting();
@@ -1778,6 +1827,8 @@ pub(crate) fn build_window(
     // row is mapped, which is guaranteed by the build order below).
     let playlist_row_drop: Rc<RefCell<Option<super::context_menu::PlaylistRowDropContext>>> =
         Rc::new(RefCell::new(None));
+    // "Forget Saved Password" requests from a saved server's context menu.
+    let (forget_password_tx, forget_password_rx) = async_channel::unbounded::<String>();
     let (
         sidebar_widget,
         sidebar_store,
@@ -1786,7 +1837,13 @@ pub(crate) fn build_window(
         delete_rx,
         add_button,
         playlist_action_rx,
-    ) = sidebar::build_sidebar(&sources, playlist_row_drop.clone());
+    ) = sidebar::build_sidebar(
+        &sources,
+        playlist_row_drop.clone(),
+        server_credentials
+            .supported()
+            .then(|| forget_password_tx.clone()),
+    );
 
     // Commands are queued synchronously on the GTK thread. Playback and
     // rating producers share one unbounded FIFO so admitted mutations cannot
@@ -1820,6 +1877,7 @@ pub(crate) fn build_window(
         column_view,
         sort_model,
         server_playlist_status_shell,
+        column_widths,
     ) = tracklist::build_tracklist(&empty_tracks, library_commands.clone());
 
     // ── Shared playback state ────────────────────────────────────────
@@ -1903,6 +1961,41 @@ pub(crate) fn build_window(
             }
         })
     };
+    // Removing a saved radio station retires its identity like a server
+    // removal retires a source: a queue that names it is stopped and cleared.
+    let invalidate_station_playback: super::radio_stations::StationPlaybackInvalidator = {
+        let playback_session = playback_session.clone();
+        let active_output_slot = active_output_slot.clone();
+        let playback_ui_reset_slot = playback_ui_reset_slot.clone();
+        let lastfm_playback = lastfm_playback.clone();
+        Rc::new(move |media_keys| {
+            if invalidate_owned_playback_after_registry_change(
+                || {
+                    let _ = lastfm_playback.revalidate_active_authority();
+                },
+                || playback_session.borrow_mut().clear_if_media(media_keys),
+                || {
+                    let _ = lastfm_playback.retire(
+                        crate::lastfm::playback_coordinator::LastFmPlaybackRetirement::SourceRetirement,
+                    );
+                },
+                || {
+                    let active_output = active_output_slot.borrow().as_ref().cloned();
+                    if let Some(active_output) = active_output {
+                        active_output.borrow().stop();
+                    }
+                },
+                || {
+                    let clear_ui = playback_ui_reset_slot.borrow().as_ref().cloned();
+                    if let Some(clear_ui) = clear_ui {
+                        clear_ui();
+                    }
+                },
+            ) {
+                info!("Stopped playback of a removed radio station");
+            }
+        })
+    };
 
     // ── Connection guard ─────────────────────────────────────────────
     // Tracks which stable source identity is currently being connected, and
@@ -1919,6 +2012,11 @@ pub(crate) fn build_window(
         Rc::new(RefCell::new(HashMap::new()));
     let active_source_key: Rc<RefCell<String>> = Rc::new(RefCell::new("local".to_string()));
     let source_navigation = Rc::new(RefCell::new(SourceNavigation::new("local")));
+    let playing_row = super::playing_row::PlayingRow::new(
+        playback_session.clone(),
+        &sort_model,
+        active_source_key.clone(),
+    );
     let near_me_consent_request: Rc<RefCell<Option<SourceRequest>>> = Rc::new(RefCell::new(None));
 
     // ── Browser (starts empty, updated by FullSync) ──────────────────
@@ -1997,6 +2095,7 @@ pub(crate) fn build_window(
         sidebar_selection: &sidebar_selection,
         browser: &browser_widget,
         column_view: &column_view,
+        column_widths: &column_widths,
         app_config: &app_config,
         active_source_key: &active_source_key,
     });
@@ -2016,8 +2115,11 @@ pub(crate) fn build_window(
         );
     }
 
-    // Restore persisted window geometry (size + maximized state).
+    // Restore persisted window geometry (size, maximized state, dividers).
     let saved_geo = load_window_geometry();
+    if let Some(geo) = &saved_geo {
+        narrow_layout.restore_dividers(geo.dividers());
+    }
     let win_width = saved_geo.as_ref().map(|g| g.width).unwrap_or(DEFAULT_WIDTH);
     let win_height = saved_geo
         .as_ref()
@@ -2067,17 +2169,17 @@ pub(crate) fn build_window(
     let shutdown_lastfm_application_owner = lastfm_application_shutdown.clone();
     let shutdown_lastfm_playback_owner = lastfm_playback_owner.clone();
     let shutdown_started = Rc::new(Cell::new(false));
-    let shutdown_started_for_close = shutdown_started.clone();
+    let shutdown_started_for_quit = shutdown_started.clone();
     let shutdown_complete = Rc::new(Cell::new(false));
-    let shutdown_config_saves = config_saves.clone();
-    window.connect_close_request(move |w| {
-        save_window_geometry(w);
-        shutdown_config_saves.flush();
-        if shutdown_complete.get() {
-            return glib::Propagation::Proceed;
-        }
-
-        if !shutdown_started_for_close.replace(true) {
+    let shutdown_complete_for_quit = shutdown_complete.clone();
+    // The quit path: everything that must happen once, before the window may
+    // disappear for good. It runs at most once; the drain closes the window
+    // again when it is done, and that second close request proceeds.
+    let begin_shutdown: Rc<dyn Fn(&adw::ApplicationWindow)> = Rc::new(
+        move |w: &adw::ApplicationWindow| {
+            if shutdown_started_for_quit.replace(true) {
+                return;
+            }
             super::rhythmbox_migration::cancel_pending();
             // Close product activation and database ingress synchronously.
             // The unique join side is awaited below without blocking GTK;
@@ -2108,7 +2210,7 @@ pub(crate) fn build_window(
             w.set_sensitive(false);
             super::open_files::invalidate_admission();
             let window = w.clone();
-            let shutdown_complete = shutdown_complete.clone();
+            let shutdown_complete = shutdown_complete_for_quit.clone();
             let server_playlist_barrier = shutdown_server_playlist_barrier.clone();
             let shutdown_lastfm_playback_owner = shutdown_lastfm_playback_owner.clone();
             let shutdown_playback = shutdown_playback.clone();
@@ -2183,9 +2285,44 @@ pub(crate) fn build_window(
                 shutdown_complete.set(true);
                 window.close();
             });
+        },
+    );
+    // ── Background playback: the tray icon (#436) ────────────────────
+    // With the tray on, a close request hides the window instead of running
+    // the quit path above; the icon, its menu and the header's playback
+    // buttons keep working while it is hidden.
+    let background = super::background::Background::new(
+        app,
+        &window,
+        Box::new(super::background::PlatformTray),
+        app_config.borrow().show_in_tray,
+        super::background::Commands::from_header(
+            app,
+            &hb.play_button,
+            &hb.prev_button,
+            &hb.next_button,
+        ),
+        super::background::labels(&rust_i18n::locale()),
+        super::background::icon_images(),
+    );
+    {
+        let background = background.clone();
+        hb.play_button.connect_icon_name_notify(move |button| {
+            background.set_playing(header_bar::play_button_shows_pause(button));
+        });
+    }
+    let shutdown_config_saves = config_saves.clone();
+    let shutdown_dividers = narrow_layout.wide_dividers();
+    let close_background = background.clone();
+    window.connect_close_request(move |w| {
+        // Hiding saves these too, so a session ended by logout while hidden
+        // still remembers the window.
+        save_window_geometry(w, shutdown_dividers.get());
+        shutdown_config_saves.flush();
+        if shutdown_complete.get() {
+            return glib::Propagation::Proceed;
         }
-
-        glib::Propagation::Stop
+        close_background.close_requested(|| begin_shutdown(w))
     });
 
     // The engine validates every root-trust request against fresh filesystem
@@ -2417,6 +2554,7 @@ pub(crate) fn build_window(
             playlist_sidebar_refresh: playlist_sidebar_refresh.clone(),
             source_registry: source_registry.clone(),
             remote_provenance: remote_provenance.clone(),
+            server_credentials: server_credentials.clone(),
             track_store: track_store.clone(),
             master_tracks: master_tracks.clone(),
             source_tracks: source_tracks.clone(),
@@ -2446,6 +2584,7 @@ pub(crate) fn build_window(
         let engine_tx = engine_tx.clone();
         let source_registry = source_registry.clone();
         let remote_provenance = remote_provenance.clone();
+        let server_credentials = server_credentials.clone();
         add_button.connect_clicked(move |_| {
             show_add_server_dialog(
                 &win,
@@ -2454,7 +2593,48 @@ pub(crate) fn build_window(
                 &engine_tx,
                 &source_registry,
                 &remote_provenance,
+                &server_credentials,
             );
+        });
+    }
+
+    // ── Remembered server credentials ───────────────────────────────
+    super::remembered_credentials::spawn_remember_loop(
+        server_credentials.clone(),
+        remember_requests,
+        sidebar_store.clone(),
+        remote_provenance.clone(),
+        toast_overlay.clone(),
+    );
+    {
+        let source_registry = source_registry.clone();
+        let server_credentials = server_credentials.clone();
+        let sidebar_store = sidebar_store.clone();
+        let toast_overlay = toast_overlay.clone();
+        glib::MainContext::default().spawn_local(async move {
+            while let Ok(source_key) = forget_password_rx.recv().await {
+                let Ok(source_id) = source_key.parse::<crate::architecture::SourceId>() else {
+                    tracing::warn!("Ignoring forget for invalid source identity");
+                    continue;
+                };
+                let Some((_, source)) = sidebar_source_by_id(&sidebar_store, source_id)
+                    .filter(|(_, source)| source.manually_added())
+                else {
+                    continue;
+                };
+                // Forgetting signs the server out: a remembered Jellyfin
+                // session is revoked, so the live connection ends first.
+                if source.connected() && source_registry.disconnect(source_id).is_none() {
+                    tracing::warn!("Saved source lifecycle entry was unavailable");
+                }
+                super::remembered_credentials::forget(
+                    &server_credentials,
+                    source_id,
+                    source.name(),
+                    super::remembered_credentials::ForgetReason::Requested,
+                    toast_overlay.clone(),
+                );
+            }
         });
     }
 
@@ -2481,6 +2661,8 @@ pub(crate) fn build_window(
     {
         let source_registry = source_registry.clone();
         let remote_provenance = remote_provenance.clone();
+        let server_credentials = server_credentials.clone();
+        let toast_overlay = toast_overlay.clone();
         let win = window.downgrade();
         let sidebar_store = sidebar_store.clone();
 
@@ -2499,8 +2681,18 @@ pub(crate) fn build_window(
                 };
                 let source_registry = source_registry.clone();
                 let remote_provenance = remote_provenance.clone();
+                let server_credentials = server_credentials.clone();
+                let toast_overlay = toast_overlay.clone();
+                let server_name = source.name();
                 let dialog = super::confirm_dialog::remove_server(&source.name(), move || {
-                    remove_manual_server(&source_registry, &remote_provenance, source_id);
+                    remove_manual_server(
+                        &source_registry,
+                        &remote_provenance,
+                        &server_credentials,
+                        &toast_overlay,
+                        source_id,
+                        server_name,
+                    );
                 });
                 dialog.present(Some(&win));
             }
@@ -2537,6 +2729,7 @@ pub(crate) fn build_window(
         playlist_sidebar_refresh: playlist_sidebar_refresh.clone(),
         source_registry: source_registry.clone(),
         remote_provenance: remote_provenance.clone(),
+        server_credentials: server_credentials.clone(),
         track_store: track_store.clone(),
         master_tracks: master_tracks.clone(),
         source_tracks: source_tracks.clone(),
@@ -2608,6 +2801,15 @@ pub(crate) fn build_window(
         });
         window.add_action(&migrate_action);
     }
+
+    // Saved radio stations are library management too: Add, Edit, and
+    // Remove work whether or not audio output construction succeeds.
+    super::radio_stations::install_station_actions(super::radio_stations::StationActionContext {
+        window: window.clone(),
+        registry: source_registry.clone(),
+        toasts: toast_overlay.clone(),
+        stop_playback: invalidate_station_playback,
+    });
 
     // ═══════════════════════════════════════════════════════════════════
     // Phase 4: Audio Player + Desktop Integration
@@ -2777,13 +2979,13 @@ pub(crate) fn build_window(
         let playback_progress = playback_progress.clone();
         let media_ctrl = media_ctrl.clone();
         let buffering_tracker = buffering_tracker.clone();
+        let playing_row = playing_row.clone();
         Rc::new(move || {
             buffering_tracker.invalidate();
+            playing_row.clear();
             header_bar::show_play_button_state(&play_button, false);
             title_label.set_label(&rust_i18n::t!("app.not_playing"));
-            title_label.set_tooltip_text(Option::<&str>::None);
             artist_label.set_label("");
-            artist_label.set_tooltip_text(Option::<&str>::None);
             super::album_art::invalidate();
             album_art.set_icon_name(Some("audio-x-generic-symbolic"));
             playback_progress.clear();
@@ -2825,6 +3027,7 @@ pub(crate) fn build_window(
             let shuffle = hb.shuffle_button.clone();
             let ctrl_for_ctx = media_ctrl.clone();
             let column_view_for_keys = column_view.clone();
+            let playing_row = playing_row.clone();
             let clear_playback_ui = clear_playback_ui.clone();
             let playback_rt = rt_handle.clone();
             let playback_config = app_config.clone();
@@ -2834,6 +3037,8 @@ pub(crate) fn build_window(
             let playback_progress = playback_progress.clone();
             let playback_notices = playback_notices.clone();
             let media_playback_admission = library_commands.clone();
+            let media_background = background.clone();
+            let media_app = app.downgrade();
 
             glib::MainContext::default().spawn_local(async move {
                 while let Ok(action) = media_rx.recv().await {
@@ -2854,6 +3059,7 @@ pub(crate) fn build_window(
                         app_config: playback_config.clone(),
                         rt_handle: playback_rt.clone(),
                         column_view: column_view_for_keys.clone(),
+                        playing_row: playing_row.clone(),
                         source_registry: playback_source_registry.clone(),
                         lastfm_playback: playback_lastfm.clone(),
                         lastfm_policy: playback_lastfm_policy.clone(),
@@ -2891,6 +3097,13 @@ pub(crate) fn build_window(
                         }
                         MediaAction::Toggle => {
                             toggle_or_start(&ctx, shuffle.is_active());
+                        }
+                        // Also brings back a window hidden to the tray.
+                        MediaAction::Raise => media_background.show_window(None),
+                        MediaAction::Quit => {
+                            if let Some(app) = media_app.upgrade() {
+                                app.activate_action("quit", None);
+                            }
                         }
                         MediaAction::Stop => {
                             stop_playback(&ctx);
@@ -2959,6 +3172,7 @@ pub(crate) fn build_window(
         let playback_session = playback_session.clone();
         let shuffle = hb.shuffle_button.clone();
         let column_view_c = column_view.clone();
+        let playing_row = playing_row.clone();
         let playback_rt = rt_handle.clone();
         let playback_config = app_config.clone();
         let playback_source_registry = source_registry.clone();
@@ -2985,6 +3199,7 @@ pub(crate) fn build_window(
                     app_config: playback_config.clone(),
                     rt_handle: playback_rt.clone(),
                     column_view: column_view_c.clone(),
+                    playing_row: playing_row.clone(),
                     source_registry: playback_source_registry.clone(),
                     lastfm_playback: playback_lastfm.clone(),
                     lastfm_policy: playback_lastfm_policy.clone(),
@@ -3148,6 +3363,7 @@ pub(crate) fn build_window(
         let active_source_key = active_source_key.clone();
         let playback_session = playback_session.clone();
         let cv = column_view.clone();
+        let playing_row = playing_row.clone();
         let playback_rt = rt_handle.clone();
         let playback_config = app_config.clone();
         let playback_source_registry = source_registry.clone();
@@ -3175,6 +3391,7 @@ pub(crate) fn build_window(
                     app_config: playback_config.clone(),
                     rt_handle: playback_rt.clone(),
                     column_view: cv.clone(),
+                    playing_row: playing_row.clone(),
                     source_registry: playback_source_registry.clone(),
                     lastfm_playback: playback_lastfm.clone(),
                     lastfm_policy: playback_lastfm_policy.clone(),
@@ -3198,6 +3415,7 @@ pub(crate) fn build_window(
         let repeat_mode = hb.repeat_mode.clone();
         let shuffle = hb.shuffle_button.clone();
         let cv = column_view.clone();
+        let playing_row = playing_row.clone();
         let playback_rt = rt_handle.clone();
         let playback_config = app_config.clone();
         let playback_source_registry = source_registry.clone();
@@ -3224,6 +3442,7 @@ pub(crate) fn build_window(
                     app_config: playback_config.clone(),
                     rt_handle: playback_rt.clone(),
                     column_view: cv.clone(),
+                    playing_row: playing_row.clone(),
                     source_registry: playback_source_registry.clone(),
                     lastfm_playback: playback_lastfm.clone(),
                     lastfm_policy: playback_lastfm_policy.clone(),
@@ -3249,6 +3468,7 @@ pub(crate) fn build_window(
         let repeat_mode = hb.repeat_mode.clone();
         let shuffle = hb.shuffle_button.clone();
         let cv = column_view.clone();
+        let playing_row = playing_row.clone();
         let playback_rt = rt_handle.clone();
         let playback_config = app_config.clone();
         let playback_source_registry = source_registry.clone();
@@ -3275,6 +3495,7 @@ pub(crate) fn build_window(
                     app_config: playback_config.clone(),
                     rt_handle: playback_rt.clone(),
                     column_view: cv.clone(),
+                    playing_row: playing_row.clone(),
                     source_registry: playback_source_registry.clone(),
                     lastfm_playback: playback_lastfm.clone(),
                     lastfm_policy: playback_lastfm_policy.clone(),
@@ -3315,6 +3536,7 @@ pub(crate) fn build_window(
             app_config: app_config.clone(),
             rt_handle: rt_handle.clone(),
             column_view: column_view.clone(),
+            playing_row: playing_row.clone(),
             source_registry: playback_source_registry.clone(),
             lastfm_playback: playback_lastfm.clone(),
             lastfm_policy: lastfm_policy.clone(),
@@ -3402,6 +3624,7 @@ pub(crate) fn build_window(
                                 header_bar::show_play_button_state(&play_btn, false);
                             }
                         }
+                        ctx.playing_row.show_state(state);
 
                         if let Some(ref mut ctrl) = *media_ctrl.borrow_mut() {
                             match state {
@@ -3555,6 +3778,9 @@ pub(crate) fn build_window(
                         // if we were buffering).
                         buffering_tracker.invalidate();
                         header_bar::show_play_button_state(&play_btn, false);
+                        // The failed item no longer plays; a skip to the
+                        // next one marks that one instead.
+                        ctx.playing_row.show_state(PlayerState::Stopped);
                         if let Some(ref mut ctrl) = *media_ctrl.borrow_mut() {
                             ctrl.update_playback(false);
                         }
@@ -3571,6 +3797,20 @@ pub(crate) fn build_window(
         preferences::apply_column_visibility(&column_view, &cfg.visible_columns);
         preferences::apply_column_order(&column_view, &cfg.column_order);
         preferences::update_browser_visibility(&browser_widget, &cfg.browser_views);
+    }
+    // Column widths: the saved ones now, and each one the user drags later.
+    {
+        let source_key = active_source_key.clone();
+        column_widths.persist(
+            app_config.clone(),
+            config_saves.clone(),
+            Rc::new(move || {
+                source_key
+                    .try_borrow()
+                    .ok()
+                    .map(|key| super::radio::is_radio_backend(&key))
+            }),
+        );
     }
 
     // ── Persist column order on drag-and-drop reorder ────────────────
@@ -3634,6 +3874,7 @@ pub(crate) fn build_window(
         let active_source_key = active_source_key.clone();
         let playback_session = playback_session.clone();
         let cv = column_view.clone();
+        let playing_row = playing_row.clone();
         let playback_rt = rt_handle.clone();
         let playback_config = app_config.clone();
         let playback_source_registry = source_registry.clone();
@@ -3692,6 +3933,7 @@ pub(crate) fn build_window(
             let active_source_key = active_source_key.clone();
             let playback_session = playback_session.clone();
             let cv = cv.clone();
+            let playing_row = playing_row.clone();
             let playback_rt = playback_rt.clone();
             let playback_config = playback_config.clone();
             let playback_source_registry = playback_source_registry.clone();
@@ -3718,6 +3960,7 @@ pub(crate) fn build_window(
                             app_config: playback_config,
                             rt_handle: playback_rt,
                             column_view: cv,
+                            playing_row,
                             source_registry: playback_source_registry,
                             lastfm_playback: playback_lastfm,
                             lastfm_policy: playback_lastfm_policy,
@@ -3748,6 +3991,7 @@ pub(crate) fn build_window(
         let win = window.clone();
         let layout = preferences::LayoutTargets {
             column_view: column_view.clone(),
+            column_widths: column_widths.clone(),
             browser_box: browser_widget.clone(),
             active_source_key: active_source_key.clone(),
         };
@@ -3757,6 +4001,7 @@ pub(crate) fn build_window(
         let bs = browser_state.clone();
         let master_for_pref = master_tracks.clone();
         let lastfm_settings = lastfm_settings.clone();
+        let prefs_background = background.clone();
         let prefs_action = gtk::gio::SimpleAction::new("show-preferences", None);
         prefs_action.connect_activate(move |_, _| {
             let bw_for_aa = bw.clone();
@@ -3801,6 +4046,16 @@ pub(crate) fn build_window(
             let lastfm_group = lastfm_settings
                 .available_in_build()
                 .then(|| crate::ui::lastfm_settings::build_lastfm_group(&win, &lastfm_settings));
+            // Platforms without a tray (Android) leave the background group out.
+            let window_groups: Vec<adw::PreferencesGroup> = super::background::preferences_group(
+                &prefs_background,
+                &cfg,
+                &saves,
+                &rust_i18n::locale(),
+            )
+            .into_iter()
+            .chain(lastfm_group)
+            .collect();
             preferences::show_preferences(
                 &win,
                 &layout,
@@ -3810,7 +4065,7 @@ pub(crate) fn build_window(
                 on_art_change,
                 on_art_size_change,
                 on_scan_devices_change,
-                lastfm_group.as_slice(),
+                &window_groups,
             );
         });
         window.add_action(&prefs_action);
@@ -4692,8 +4947,8 @@ fn setup_library_events(
                     scan_spinner.set_visible(false);
                 }
 
-                LibraryEvent::UnsupportedFileNamesSkipped(count) => {
-                    toasts.add_toast(adw::Toast::new(&unsupported_file_names_message(
+                LibraryEvent::UnmatchedLegacyTracksKept(count) => {
+                    toasts.add_toast(adw::Toast::new(&unmatched_tracks_kept_message(
                         &rust_i18n::locale(),
                         count,
                     )));
@@ -4957,14 +5212,10 @@ fn setup_library_events(
     });
 }
 
-/// The notice for audio files the library refused because their names are
-/// not valid UTF-8.
-fn unsupported_file_names_message(locale: &str, count: usize) -> String {
-    let key = super::l10n::plural_key(
-        "app.unsupported_file_names_skipped",
-        locale,
-        &count.to_string(),
-    );
+/// The notice for tracks kept from an earlier version whose files could not
+/// be identified exactly (#258).
+fn unmatched_tracks_kept_message(locale: &str, count: usize) -> String {
+    let key = super::l10n::plural_key("app.unmatched_tracks_kept", locale, &count.to_string());
     rust_i18n::t!(key.as_str(), locale = locale, count = count).into_owned()
 }
 
@@ -5557,22 +5808,27 @@ mod identity_tests {
     use crate::local::playlist_sidebar::{PlaylistSidebarEntry, PlaylistSidebarKind};
 
     #[test]
-    fn unsupported_file_name_notice_selects_the_plural_form_in_every_catalog() {
+    fn unmatched_tracks_notice_selects_the_plural_form_in_every_catalog() {
         assert_eq!(
-            unsupported_file_names_message("en", 1),
-            "1 audio file skipped: its name isn’t valid UTF-8"
+            unmatched_tracks_kept_message("en", 1),
+            "1 track can’t be played: an earlier version stored its file name inexactly. \
+             Its history and rating are kept."
         );
         assert_eq!(
-            unsupported_file_names_message("en", 3),
-            "3 audio files skipped: their names aren’t valid UTF-8"
+            unmatched_tracks_kept_message("en", 3),
+            "3 tracks can’t be played: an earlier version stored their file names inexactly. \
+             Their history and ratings are kept."
         );
         for locale in rust_i18n::available_locales!() {
             for count in [1, 2, 5, 22] {
-                let message = unsupported_file_names_message(&locale, count);
+                let message = unmatched_tracks_kept_message(&locale, count);
                 assert!(
                     message.contains(&count.to_string()) && !message.contains("%{"),
                     "{locale} {count}: {message}"
                 );
+                if locale != "en" {
+                    assert_ne!(message, unmatched_tracks_kept_message("en", count));
+                }
             }
         }
     }
@@ -6503,7 +6759,7 @@ mod identity_tests {
             composer: None,
             genre: None,
             year: None,
-            file_path: Some(path.to_string()),
+            file_path: Some(path.into()),
             stream_url: None,
             cover_art_url: None,
             date_added: None,
@@ -6538,10 +6794,10 @@ mod identity_tests {
         };
         let (tx, rx) = async_channel::unbounded();
         for event in [
-            LibraryEvent::TrackRemoved(path("b.flac")),
+            LibraryEvent::TrackRemoved(path("b.flac").into()),
             LibraryEvent::TrackUpserted(Box::new(library_track(&path("c.flac")))),
             LibraryEvent::ScanComplete,
-            LibraryEvent::TrackRemoved(path("d.flac")),
+            LibraryEvent::TrackRemoved(path("d.flac").into()),
         ] {
             tx.try_send(event).unwrap();
         }
@@ -6552,7 +6808,7 @@ mod identity_tests {
         assert_eq!(batch.len(), 3);
         assert!(matches!(next, Some(LibraryEvent::ScanComplete)));
         assert!(
-            matches!(rx.try_recv(), Ok(LibraryEvent::TrackRemoved(removed)) if removed == path("d.flac"))
+            matches!(rx.try_recv(), Ok(LibraryEvent::TrackRemoved(removed)) if removed == std::path::Path::new(&path("d.flac")))
         );
 
         let mut rows = vec![arch_track_to_object(&library_track(&path("b.flac")))];

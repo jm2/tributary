@@ -1,7 +1,9 @@
 //! `LocalBackend` — `MediaBackend` implementation for the local SQLite library.
 
 use async_trait::async_trait;
-use sea_orm::{ConnectionTrait, DatabaseConnection, EntityTrait, Statement};
+use sea_orm::{
+    ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter, Statement,
+};
 use uuid::Uuid;
 
 use crate::architecture::backend::{BackendResult, MediaBackend};
@@ -73,8 +75,12 @@ pub(super) fn local_album_id(album_title: &str, effective_album_artist: &str) ->
 
 #[async_trait]
 impl MediaBackend for LocalBackend {
+    /// Every track whose file the library can name exactly. A row kept from
+    /// an earlier version without an exact path (#258) is left out: it has no
+    /// file to play or locate, and keeps its history only for its playlists.
     async fn list_tracks(&self) -> BackendResult<Vec<Track>> {
         track::Entity::find()
+            .filter(track::Column::NativePath.is_not_null())
             .all(&self.db)
             .await
             .map(|rows| rows.iter().map(db_model_to_track).collect())
@@ -158,6 +164,7 @@ mod tests {
 
     use super::*;
     use crate::db::migration::Migrator;
+    use crate::local::native_path;
 
     async fn in_memory_db() -> DatabaseConnection {
         let db = Database::connect("sqlite::memory:")
@@ -182,7 +189,13 @@ mod tests {
     async fn insert_track(db: &DatabaseConnection, fixture: TrackFixture<'_>) {
         track::ActiveModel {
             id: Set(Uuid::from_u128(fixture.id).to_string()),
-            file_path: Set(format!("/music/{}.flac", fixture.id)),
+            file_path: Set(native_path::fixture_path(&format!(
+                "/music/{}.flac",
+                fixture.id
+            ))),
+            native_path: Set(native_path::encode_exact_display_text(
+                &native_path::fixture_path(&format!("/music/{}.flac", fixture.id)),
+            )),
             title: Set(fixture.title.to_owned()),
             artist_name: Set(fixture.artist.to_owned()),
             album_artist_name: Set(fixture.album_artist.map(str::to_owned)),
@@ -300,6 +313,42 @@ mod tests {
         assert_eq!(
             effective_album_artist(Some("  Album Artist  "), "Performer"),
             "  Album Artist  "
+        );
+    }
+
+    /// The catalogue lists a track only with an exact native path, which it
+    /// publishes as the track's path.
+    #[tokio::test]
+    async fn the_catalogue_lists_only_tracks_with_an_exact_path() {
+        use sea_orm::{ActiveModelTrait, Set};
+
+        let backend = populated_backend().await;
+        let mut unproven: track::ActiveModel =
+            track::Entity::find_by_id(Uuid::from_u128(3).to_string())
+                .one(&backend.db)
+                .await
+                .expect("query fixture")
+                .expect("fixture exists")
+                .into();
+        unproven.native_path = Set(None);
+        unproven.update(&backend.db).await.expect("unprove one row");
+
+        let tracks = backend.list_tracks().await.expect("list tracks");
+
+        assert_eq!(tracks.len(), 4);
+        assert!(tracks
+            .iter()
+            .all(|track| track.native_track_id.as_ref().map(TrackId::as_str)
+                != Some(Uuid::from_u128(3).to_string().as_str())));
+        let first = tracks
+            .iter()
+            .find(|track| track.title == "Compilation Second")
+            .expect("listed fixture");
+        assert_eq!(
+            first.file_path.as_deref(),
+            Some(std::path::Path::new(&native_path::fixture_path(
+                "/music/1.flac"
+            )))
         );
     }
 

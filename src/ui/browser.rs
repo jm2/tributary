@@ -1905,7 +1905,7 @@ mod tests {
                 composer: None,
                 genre: Some(format!("Q4 Genre {}", index % 4)),
                 year: Some(2026),
-                file_path: Some(format!("/q4-bench/{index:05}.flac")),
+                file_path: Some(format!("/q4-bench/{index:05}.flac").into()),
                 stream_url: None,
                 cover_art_url: None,
                 date_added: None,
@@ -3546,7 +3546,7 @@ mod tests {
         fn new() -> Self {
             let (admission, _commands) =
                 crate::ui::library_commands::LibraryCommandAdmission::channel();
-            let (tracklist, track_store, status_label, column_view, _, _) =
+            let (tracklist, track_store, status_label, column_view, _, _, _) =
                 crate::ui::tracklist::build_tracklist(&[], admission);
             let master_tracks = Rc::new(RefCell::new(Vec::new()));
             let app_config = Rc::new(RefCell::new(crate::ui::preferences::AppConfig::default()));
@@ -3855,7 +3855,7 @@ mod tests {
                 composer: None,
                 genre: Some(if n % 2 == 0 { "Rock" } else { "Jazz" }.to_string()),
                 year: Some(2026),
-                file_path: Some(format!("/library/{n:04}.flac")),
+                file_path: Some(format!("/library/{n:04}.flac").into()),
                 stream_url: None,
                 cover_art_url: None,
                 date_added: None,
@@ -4018,6 +4018,8 @@ mod tests {
                 assert_unbind_reset(&list_item, &row);
 
                 crate::ui::context_menu::tests::popover_from_menu_model_attaches_a_visible_child_widget();
+                crate::ui::context_menu::tests::control_click_gesture_sees_the_click_before_the_row(
+                );
                 crate::ui::context_menu::tests::per_row_playlist_drop_target_drives_the_production_drop_path();
                 crate::ui::context_menu::tests::track_drag_offers_files_only_for_all_local_selections();
                 crate::ui::context_menu::tests::keyboard_add_action_matches_the_drag_payload_contract();
@@ -4025,17 +4027,25 @@ mod tests {
                 crate::ui::preferences::widget_tests::separator_gutters_join_visible_panes_around_hidden_ones();
                 crate::ui::preferences::widget_tests::column_state_is_keyed_by_id_under_a_non_english_locale();
                 crate::ui::preferences::widget_tests::radio_columns_keep_their_ids();
+                crate::ui::preferences::widget_tests::reset_puts_back_the_built_column_widths();
                 crate::ui::tracklist::widget_tests::columns_fill_a_wide_view_and_keep_their_set_widths();
+                crate::ui::tracklist::widget_tests::dragging_a_column_moves_only_the_columns_after_it();
+                crate::ui::tracklist::widget_tests::dragged_widths_are_saved_and_radio_keeps_its_own();
                 crate::ui::narrow::widget_tests::every_level_moves_the_same_widgets_and_back();
                 crate::ui::narrow::widget_tests::choosing_a_source_closes_the_sidebar_and_names_the_window();
                 crate::ui::narrow::widget_tests::the_narrowest_browser_shows_one_pane_named_by_its_filter();
                 crate::ui::narrow::widget_tests::a_narrow_window_shows_two_line_rows();
+                crate::ui::narrow::widget_tests::saved_dividers_come_back_and_narrow_windows_keep_the_wide_ones();
+                crate::ui::narrow::widget_tests::a_window_that_opens_narrow_keeps_the_saved_dividers();
                 crate::ui::preferences::widget_tests::preference_toggles_leave_the_radio_layout_alone();
                 crate::ui::preferences::widget_tests::library_folders_are_listed_like_the_downloads_row();
                 crate::ui::preferences::widget_tests::browser_views_rows_drive_the_saved_settings();
                 crate::ui::preferences::widget_tests::preferences_page_fits_its_clamp_in_every_locale();
                 crate::ui::lastfm_settings::widget_tests::render_shows_only_the_offered_actions();
                 crate::ui::confirm_dialog::widget_tests::nothing_is_removed_until_the_destructive_response();
+                crate::ui::radio_stations::widget_tests::adding_a_station_waits_for_a_valid_name_and_url();
+                crate::ui::radio_stations::widget_tests::editing_a_station_keeps_its_identity();
+                crate::ui::radio_stations::widget_tests::removing_stations_waits_for_confirmation();
                 crate::ui::album_art_cell::widget_tests::show_placeholder_keeps_the_missing_art_visible();
                 crate::ui::album_art_cell::widget_tests::revoking_a_cell_revokes_its_outstanding_fetch_token();
                 crate::ui::album_pane_art::widget_tests::album_art_row_publishes_combined_accessible_name();
@@ -4051,19 +4061,36 @@ mod tests {
                 crate::ui::equalizer_panel::widget_tests::equalizer_sliders_follow_the_keyboard();
                 crate::ui::equalizer_panel::widget_tests::the_wheel_over_the_sliders_scrolls_the_page_not_a_slider();
                 crate::ui::equalizer_panel::widget_tests::the_equalizer_window_opens_once_and_escape_closes_it();
+                crate::ui::shortcuts::widget_tests::shortcuts_use_the_platforms_primary_key();
+                crate::ui::shortcuts::widget_tests::closing_closes_the_dialog_in_front_before_the_window();
+                crate::ui::shortcuts::widget_tests::preferences_open_only_when_no_dialog_is_in_front();
                 crate::ui::equalizer_panel::widget_tests::the_equalizer_window_follows_the_selected_output();
                 crate::ui::equalizer_panel::widget_tests::the_eq_button_shows_whether_the_equalizer_is_on();
                 crate::ui::equalizer_panel::widget_tests::clicking_the_eq_button_opens_the_window_without_toggling_it();
                 crate::ui::equalizer_panel::widget_tests::the_wheel_in_the_equalizer_window_moves_nothing();
+                crate::ui::background::widget_tests::closing_hides_to_the_tray_and_quit_shuts_down(
+                );
+                crate::ui::background::widget_tests::closing_quits_with_the_tray_off();
+                crate::ui::background::widget_tests::a_desktop_without_a_tray_never_strands_the_window();
+                crate::ui::background::widget_tests::a_refused_icon_is_reported_and_closing_quits();
+                crate::ui::background::widget_tests::a_dropped_icon_brings_the_window_back_until_it_returns();
+                crate::ui::background::widget_tests::the_preferences_switch_drives_the_tray();
+                crate::ui::background::widget_tests::bundled_icons_convert_to_argb_rows();
                 crate::ui::header_bar::widget_tests::play_button_tooltip_follows_state();
                 crate::ui::header_bar::widget_tests::equalizer_button_follows_shuffle();
                 crate::ui::header_bar::widget_tests::now_playing_click_jumps_to_playing();
+                crate::ui::header_bar::widget_tests::now_playing_fills_the_header_between_its_buttons();
+                crate::ui::header_bar::widget_tests::now_playing_tooltip_shows_the_whole_track();
                 crate::ui::icons::widget_tests::bundled_icons_resolve_without_a_search_path();
                 crate::ui::playback::widget_tests::jump_to_playing_selects_the_playing_row();
+                crate::ui::playing_row::widget_tests::the_playing_row_is_marked_and_follows_every_change();
+                crate::ui::playing_row::widget_tests::the_marker_column_stays_first();
                 crate::ui::playlist_editor::widget_tests::number_and_date_rows_gate_ok();
                 crate::ui::playlist_editor::widget_tests::rows_are_labelled_for_the_locale_they_are_built_for();
                 crate::ui::server_dialogs::widget_tests::connect_waits_for_required_credentials();
                 crate::ui::server_dialogs::widget_tests::add_server_keeps_incomplete_input_with_a_reason();
+                crate::ui::server_dialogs::widget_tests::remember_password_is_opt_in_and_honest();
+                crate::ui::server_dialogs::widget_tests::ticking_remember_with_no_keyring_unticks_it_with_the_reason();
                 crate::ui::properties_dialog::widget_tests::editing_a_mixed_field_marks_it_for_clearing();
                 q4_publication_contract_and_bench();
                 factory_swap_preserves_album_filters_and_selection();
@@ -4099,6 +4126,10 @@ mod tests {
                 playlist_reload_keeps_search_and_scroll();
                 local_view_keeps_filters_search_and_scroll_across_a_same_source_full_sync();
                 deep_artist_stays_in_view_after_cross_filter_repopulation();
+
+                // Last: it initializes libadwaita, whose stylesheet then
+                // applies to everything after it.
+                crate::ui::header_bar::widget_tests::header_is_no_taller_than_a_stock_header();
             },
         ) else {
             return;

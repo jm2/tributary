@@ -507,6 +507,50 @@ fn is_keyboard_context_menu_trigger(key: gtk::gdk::Key, modifiers: gtk::gdk::Mod
         || (key == gtk::gdk::Key::F10 && effective == ModifierType::SHIFT_MASK)
 }
 
+/// Whether Control-click opens context menus too. It does on macOS, where
+/// that is the one-button way to ask for one; elsewhere Control-click adds
+/// to the selection.
+pub const CONTROL_CLICK_OPENS_MENU: bool = cfg!(target_os = "macos");
+
+/// Whether `modifiers` hold Control and no other modifier. Lock keys and
+/// mouse buttons don't count.
+fn is_control_click(modifiers: gtk::gdk::ModifierType) -> bool {
+    use gtk::gdk::ModifierType;
+
+    let held = modifiers
+        & (ModifierType::SHIFT_MASK
+            | ModifierType::CONTROL_MASK
+            | ModifierType::ALT_MASK
+            | ModifierType::SUPER_MASK
+            | ModifierType::HYPER_MASK
+            | ModifierType::META_MASK);
+    held == ModifierType::CONTROL_MASK
+}
+
+/// A gesture that runs `open` on a Control-click, for platforms where
+/// [`CONTROL_CLICK_OPENS_MENU`] holds.
+///
+/// It runs in the capture phase, before the row under the pointer sees the
+/// click. When `open` shows a menu, the gesture claims the click, so the
+/// row neither changes the selection nor starts a drag: the menu acts on
+/// what a secondary click's would.
+pub fn control_click_menu_gesture(
+    open: impl Fn(&gtk::GestureClick, f64, f64) -> bool + 'static,
+) -> gtk::GestureClick {
+    let gesture = gtk::GestureClick::new();
+    gesture.set_button(gtk::gdk::BUTTON_PRIMARY);
+    gesture.set_propagation_phase(gtk::PropagationPhase::Capture);
+    gesture.connect_pressed(move |gesture, _n_press, x, y| {
+        let state = if is_control_click(gesture.current_event_state()) && open(gesture, x, y) {
+            gtk::EventSequenceState::Claimed
+        } else {
+            gtk::EventSequenceState::Denied
+        };
+        gesture.set_state(state);
+    });
+    gesture
+}
+
 fn expose_context_menu_accessibility(column_view: &gtk::ColumnView) {
     column_view.update_property(&[
         gtk::accessible::Property::HasPopup(CONTEXT_MENU_INTERACTION.has_popup),
@@ -659,6 +703,14 @@ fn append_context_menu_actions(
         &popup_plan.selection,
         session.mutation_context,
     );
+    build_saved_station_actions(
+        menu,
+        action_group,
+        active_key,
+        session.sm,
+        &popup_plan.selection,
+        session.column_view,
+    );
 
     // ── Properties… ──────────────────────────────────────────
     let automatic_device = active_source_is_automatic_device(session.sidebar_store, active_key);
@@ -728,6 +780,21 @@ fn attach_pointer_context_menu(state: &WindowState, popup_menu: &ContextMenuPopu
         });
     }
     state.column_view.add_controller(gesture);
+    if CONTROL_CLICK_OPENS_MENU {
+        let popup_menu = Rc::clone(popup_menu);
+        state
+            .column_view
+            .add_controller(control_click_menu_gesture(move |gesture, x, y| {
+                let Some(cv) = gesture
+                    .widget()
+                    .and_then(|widget| widget.downcast::<gtk::ColumnView>().ok())
+                else {
+                    return false;
+                };
+                let anchor = gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1);
+                popup_menu(&cv, Some(anchor))
+            }));
+    }
 }
 
 fn attach_keyboard_context_menu(state: &WindowState, popup_menu: ContextMenuPopupFn) {
@@ -1432,6 +1499,70 @@ fn build_download_action(
     menu.append(
         Some(rust_i18n::t!("context.download").as_ref()),
         Some("tracklist-ctx.download"),
+    );
+}
+
+/// The saved-station identities of every selected row, or `None` unless
+/// every selected row is a My Stations row.
+fn selected_station_ids(tracks: &[TrackObject]) -> Option<Vec<String>> {
+    tracks
+        .iter()
+        .map(|track| {
+            (track.source_id() == Some(SourceId::radio_browser()))
+                .then(|| crate::radio::stations::station_id_from_track_id(&track.track_id()))
+                .flatten()
+                .map(|id| id.to_string())
+        })
+        .collect::<Option<Vec<_>>>()
+        .filter(|ids| !ids.is_empty())
+}
+
+/// In My Stations, offer Edit Station for one selected station and Remove
+/// for one or more. Both open window dialogs; nothing changes from the menu.
+fn build_saved_station_actions(
+    menu: &gtk::gio::Menu,
+    action_group: &gtk::gio::SimpleActionGroup,
+    active_key: &str,
+    sm: &gtk::SortListModel,
+    selection: &SelectionSnapshot,
+    widget: &gtk::ColumnView,
+) {
+    if active_key != super::radio::MY_STATIONS_SOURCE_KEY {
+        return;
+    }
+    let Some(ids) = selected_tracks(sm, selection)
+        .as_deref()
+        .and_then(selected_station_ids)
+    else {
+        return;
+    };
+    if let [id] = ids.as_slice() {
+        let edit = gtk::gio::SimpleAction::new("edit-station", None);
+        let target = id.to_variant();
+        let widget = widget.downgrade();
+        edit.connect_activate(move |_, _| {
+            if let Some(widget) = widget.upgrade() {
+                let _ = widget.activate_action("win.radio-edit-station", Some(&target));
+            }
+        });
+        action_group.add_action(&edit);
+        menu.append(
+            Some(rust_i18n::t!("radio_stations.edit_menu").as_ref()),
+            Some("tracklist-ctx.edit-station"),
+        );
+    }
+    let remove = gtk::gio::SimpleAction::new("remove-stations", None);
+    let target = ids.to_variant();
+    let widget = widget.downgrade();
+    remove.connect_activate(move |_, _| {
+        if let Some(widget) = widget.upgrade() {
+            let _ = widget.activate_action("win.radio-remove-stations", Some(&target));
+        }
+    });
+    action_group.add_action(&remove);
+    menu.append(
+        Some(rust_i18n::t!("radio_stations.remove_menu").as_ref()),
+        Some("tracklist-ctx.remove-stations"),
     );
 }
 
@@ -2255,7 +2386,7 @@ pub mod tests {
             composer: None,
             genre: Some("Remote genre".to_string()),
             year: Some(2026),
-            file_path: Some("/private/must-not-cross.mp3".to_string()),
+            file_path: Some("/private/must-not-cross.mp3".into()),
             stream_url: Some(
                 url::Url::parse("https://secret.invalid/audio?token=private")
                     .expect("fixture stream URL"),
@@ -2741,6 +2872,45 @@ pub mod tests {
         assert!(!active_source_is_automatic_device(&store, "/media/player"));
         assert!(!active_source_is_automatic_device(&store, "device:opaque"));
         assert!(!active_source_is_automatic_device(&store, "local"));
+    }
+
+    #[test]
+    fn only_a_bare_control_click_counts_as_a_menu_click() {
+        use gtk::gdk::ModifierType;
+
+        assert!(is_control_click(ModifierType::CONTROL_MASK));
+        assert!(
+            is_control_click(ModifierType::CONTROL_MASK | ModifierType::LOCK_MASK),
+            "Caps Lock is ambient"
+        );
+        assert!(
+            is_control_click(ModifierType::CONTROL_MASK | ModifierType::BUTTON1_MASK),
+            "a held button is not a modifier"
+        );
+        assert!(!is_control_click(ModifierType::empty()));
+        for other in [
+            ModifierType::SHIFT_MASK,
+            ModifierType::ALT_MASK,
+            ModifierType::SUPER_MASK,
+            ModifierType::HYPER_MASK,
+            ModifierType::META_MASK,
+        ] {
+            assert!(!is_control_click(other), "{other:?}");
+            assert!(
+                !is_control_click(ModifierType::CONTROL_MASK | other),
+                "Control with {other:?} is another chord"
+            );
+        }
+        assert_eq!(CONTROL_CLICK_OPENS_MENU, cfg!(target_os = "macos"));
+    }
+
+    /// The Control-click gesture listens to the primary button ahead of the
+    /// row under the pointer, so it can take the click before the row
+    /// selects or drags.
+    pub fn control_click_gesture_sees_the_click_before_the_row() {
+        let gesture = control_click_menu_gesture(|_, _, _| true);
+        assert_eq!(gesture.button(), gtk::gdk::BUTTON_PRIMARY);
+        assert_eq!(gesture.propagation_phase(), gtk::PropagationPhase::Capture);
     }
 
     #[test]

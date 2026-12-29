@@ -559,6 +559,61 @@ mod tests {
         );
     }
 
+    /// Sources whose names are not valid UTF-8 are read through their exact
+    /// paths (#258), while every name written to the device is valid Unicode,
+    /// so a FAT or exFAT volume can store it as UTF-16. Two names that render
+    /// alike land on distinct, numbered files, each with its own content.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn sources_with_names_that_are_not_utf8_copy_to_valid_unicode_names() {
+        use std::os::unix::ffi::OsStrExt;
+
+        let device = tempfile::tempdir().expect("device");
+        let library = tempfile::tempdir().expect("library");
+        let mut sources = Vec::new();
+        for (name, contents) in [
+            (b"song\xff.mp3".as_slice(), 11),
+            (b"song\xfe.mp3".as_slice(), 12),
+        ] {
+            let path = library.path().join(std::ffi::OsStr::from_bytes(name));
+            fs::write(&path, vec![7_u8; contents]).expect("write source");
+            sources.push(CopySource {
+                path,
+                artist: "Artist".to_owned(),
+                album: "Album".to_owned(),
+                ..CopySource::default()
+            });
+        }
+        let request = request_for(device.path(), sources);
+
+        assert_eq!(
+            run_to_end(&request),
+            CopySummary {
+                copied: 2,
+                ..CopySummary::default()
+            }
+        );
+        let mut written: Vec<(String, u64)> = fs::read_dir(album_dir(device.path()))
+            .expect("album dir")
+            .map(|entry| {
+                let entry = entry.expect("entry");
+                let name = entry
+                    .file_name()
+                    .into_string()
+                    .expect("a Unicode device name");
+                (name, entry.metadata().expect("metadata").len())
+            })
+            .collect();
+        written.sort();
+        assert_eq!(
+            written,
+            vec![
+                ("song\u{FFFD} (2).mp3".to_owned(), 12),
+                ("song\u{FFFD}.mp3".to_owned(), 11),
+            ]
+        );
+    }
+
     #[test]
     fn existing_files_of_the_same_size_are_skipped_and_others_replaced() {
         let device = tempfile::tempdir().expect("device");

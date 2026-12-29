@@ -50,6 +50,10 @@ pub struct WindowState {
     /// Exact Saved/Environment/Discovery claim-token owners on the GTK side.
     pub remote_provenance: crate::source_registry::ProvenanceClaims,
 
+    /// Opt-in saved-server credentials in the system keyring.
+    /// Used by: source_connect (silent sign-in, auth dialog), window (removal).
+    pub server_credentials: super::remembered_credentials::ServerCredentialsUi,
+
     // ── Track data ──────────────────────────────────────────────────
     /// Backing store for the tracklist `ColumnView`.
     /// Used by: discovery_handler, source_connect, context_menu, window (library events).

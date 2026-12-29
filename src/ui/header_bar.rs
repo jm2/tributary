@@ -8,7 +8,8 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use adw::prelude::*;
-use gtk::Align;
+use adw::subclass::prelude::*;
+use gtk::{glib, Align};
 
 /// Repeat button cycles through these modes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,7 +42,7 @@ pub struct HeaderBarWidgets {
     pub output_list: gtk::ListBox,
     /// Containers the narrow layouts rearrange (see `ui::narrow`).
     pub playback_box: gtk::Box,
-    pub now_playing: gtk::Box,
+    pub now_playing: NowPlaying,
     pub progress_box: gtk::Box,
     pub volume_box: gtk::Box,
     pub right_box: gtk::Box,
@@ -101,6 +102,11 @@ pub fn show_play_button_state(button: &gtk::Button, playing: bool) {
     button.set_icon_name(icon);
     button.set_tooltip_text(Some(&name));
     button.update_property(&[gtk::accessible::Property::Label(&name)]);
+}
+
+/// Whether the play button offers Pause, that is, whether music is playing.
+pub fn play_button_shows_pause(button: &gtk::Button) -> bool {
+    button.icon_name().as_deref() == Some("media-playback-pause-symbolic")
 }
 
 /// The EQ button's icon, bundled with the app (see `ui::icons`): GNOME's icon
@@ -186,24 +192,24 @@ pub fn build_header_bar() -> HeaderBarWidgets {
     // ── Center: Now Playing ──────────────────────────────────────────
     let album_art = gtk::Image::builder()
         .icon_name("audio-x-generic-symbolic")
-        .pixel_size(36)
+        .pixel_size(NOW_PLAYING_ART_SIZE)
         .css_classes(["album-art-placeholder"])
         .build();
 
+    // No width limit: the labels take what the header has left, and cut
+    // their text short only when that runs out.
     let title_label = gtk::Label::builder()
         .label(rust_i18n::t!("app.not_playing").as_ref())
         .css_classes(["heading"])
         .halign(Align::Start)
         .ellipsize(gtk::pango::EllipsizeMode::End)
-        .max_width_chars(30)
         .build();
 
     let artist_label = gtk::Label::builder()
         .label("")
-        .css_classes(["dim-label"])
+        .css_classes(["dim-label", "now-playing-detail"])
         .halign(Align::Start)
         .ellipsize(gtk::pango::EllipsizeMode::End)
-        .max_width_chars(30)
         .build();
 
     let text_box = gtk::Box::builder()
@@ -214,14 +220,15 @@ pub fn build_header_bar() -> HeaderBarWidgets {
     text_box.append(&title_label);
     text_box.append(&artist_label);
 
-    let now_playing = gtk::Box::builder()
+    let content = gtk::Box::builder()
         .orientation(gtk::Orientation::Horizontal)
         .spacing(8)
-        .valign(Align::Center)
         .build();
-    now_playing.append(&album_art);
-    now_playing.append(&text_box);
-    attach_jump_to_playing(&now_playing);
+    content.append(&album_art);
+    content.append(&text_box);
+    let now_playing = NowPlaying::new(&content);
+    attach_jump_to_playing(now_playing.upcast_ref());
+    attach_now_playing_tooltip(now_playing.upcast_ref(), &title_label, &artist_label);
 
     // ── Right: Progress + Volume + Menu ──────────────────────────────
     let position_label = gtk::Label::builder()
@@ -390,7 +397,7 @@ fn primary_menu(locale: &str) -> gtk::gio::Menu {
         ("header.jump_to_playing_menu", "win.jump-to-playing"),
         ("header.rescan_library", "win.rescan-library"),
         ("header.equalizer_menu", "win.show-equalizer"),
-        ("header.preferences_menu", "win.show-preferences"),
+        ("header.preferences_menu", "app.preferences"),
         ("header.about_menu", "app.about"),
     ] {
         section.append(
@@ -460,10 +467,153 @@ pub fn build_output_row(name: &str, icon_name: &str, active: bool) -> gtk::Box {
     row
 }
 
+/// The side of the now-playing artwork, in pixels. With the padding
+/// `style.css` gives it, the artwork is as tall as the header's buttons.
+pub const NOW_PLAYING_ART_SIZE: i32 = 26;
+
+/// What [`NowPlaying`] asks for as its natural width in the header: more
+/// than any header has room for.
+const FILL_TITLE_SLOT: i32 = 1 << 16;
+
+mod imp {
+    use super::*;
+
+    /// Holds one child, the box with the artwork and the text. A widget
+    /// with a layout manager, as `GtkBox` has, is measured by that manager,
+    /// never by `measure` below.
+    #[derive(Debug, Default)]
+    pub struct NowPlaying;
+
+    #[glib::object_subclass]
+    impl ObjectSubclass for NowPlaying {
+        const NAME: &'static str = "TributaryNowPlaying";
+        type Type = super::NowPlaying;
+        type ParentType = gtk::Widget;
+    }
+
+    impl ObjectImpl for NowPlaying {
+        fn constructed(&self) {
+            self.parent_constructed();
+            // Its natural width depends on where it is, and the narrow
+            // layouts move it between the header and their bottom bar.
+            self.obj()
+                .connect_notify_local(Some("parent"), |this, _| this.queue_resize());
+        }
+
+        fn dispose(&self) {
+            while let Some(child) = self.obj().first_child() {
+                child.unparent();
+            }
+        }
+    }
+
+    impl WidgetImpl for NowPlaying {
+        fn request_mode(&self) -> gtk::SizeRequestMode {
+            self.obj()
+                .first_child()
+                .map_or(gtk::SizeRequestMode::ConstantSize, |child| {
+                    child.request_mode()
+                })
+        }
+
+        fn measure(&self, orientation: gtk::Orientation, for_size: i32) -> (i32, i32, i32, i32) {
+            let obj = self.obj();
+            let Some(child) = obj.first_child() else {
+                return (0, 0, -1, -1);
+            };
+            let (minimum, natural, minimum_baseline, natural_baseline) =
+                child.measure(orientation, for_size);
+            // `AdwHeaderBar` gives its title what's left between the
+            // buttons at each end, up to the title's natural width, and
+            // centers it when that is less. Asking for more than there is
+            // fills that gap every time, so the artwork stays beside the
+            // playback buttons and the text doesn't move with its length.
+            // The minimum is unchanged, so the window can still get as
+            // narrow. In the narrow layouts' bottom bar it asks for no more
+            // than it shows.
+            let in_header = obj.ancestor(adw::HeaderBar::static_type()).is_some();
+            if orientation == gtk::Orientation::Horizontal && in_header {
+                return (
+                    minimum,
+                    natural.max(FILL_TITLE_SLOT),
+                    minimum_baseline,
+                    natural_baseline,
+                );
+            }
+            (minimum, natural, minimum_baseline, natural_baseline)
+        }
+
+        fn size_allocate(&self, width: i32, height: i32, baseline: i32) {
+            if let Some(child) = self.obj().first_child() {
+                child.allocate(width, height, baseline, None);
+            }
+        }
+    }
+}
+
+glib::wrapper! {
+    /// The now-playing area: the artwork, then the title over the artist and
+    /// album. In the header it fills the space between the buttons.
+    pub struct NowPlaying(ObjectSubclass<imp::NowPlaying>)
+        @extends gtk::Widget,
+        @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
+}
+
+impl NowPlaying {
+    /// Show `content`, the box with the artwork and the text.
+    fn new(content: &gtk::Box) -> Self {
+        let this: Self = glib::Object::builder()
+            .property("valign", Align::Center)
+            .property("css-classes", ["now-playing"].to_value())
+            .build();
+        content.set_parent(&this);
+        this
+    }
+}
+
+/// The now-playing tooltip, in Pango markup: the whole title, artist and
+/// album, which the header may have cut short, then what a click does.
+/// `None` while nothing is playing, which leaves just the click hint.
+fn now_playing_tooltip_markup(title: &str, detail: &str, hint: &str) -> Option<String> {
+    if detail.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "<b>{}</b>\n{}\n<small>{}</small>",
+        glib::markup_escape_text(title),
+        glib::markup_escape_text(detail),
+        glib::markup_escape_text(hint)
+    ))
+}
+
+/// Hovering over the now-playing area shows the full title, artist and
+/// album with the click hint `attach_jump_to_playing` sets.
+fn attach_now_playing_tooltip(
+    now_playing: &gtk::Widget,
+    title_label: &gtk::Label,
+    artist_label: &gtk::Label,
+) {
+    let (title_label, artist_label) = (title_label.downgrade(), artist_label.downgrade());
+    now_playing.connect_query_tooltip(move |now_playing, _, _, _, tooltip| {
+        let (Some(title), Some(detail)) = (title_label.upgrade(), artist_label.upgrade()) else {
+            return false;
+        };
+        let hint = now_playing.tooltip_text().unwrap_or_default();
+        match now_playing_tooltip_markup(&title.label(), &detail.label(), &hint) {
+            Some(markup) => {
+                tooltip.set_markup(Some(&markup));
+                true
+            }
+            // The plain click hint.
+            None => false,
+        }
+    });
+}
+
 /// Clicking the now-playing area runs `win.jump-to-playing`, like Ctrl+J.
 /// It acts on release so a drag still moves the window: the header bar's
 /// window handle claims a drag, which cancels this gesture.
-fn attach_jump_to_playing(now_playing: &gtk::Box) {
+fn attach_jump_to_playing(now_playing: &gtk::Widget) {
     now_playing.set_tooltip_text(Some(rust_i18n::t!("header.jump_to_playing").as_ref()));
     now_playing.set_cursor_from_name(Some("pointer"));
     let gesture = gtk::GestureClick::new();
@@ -496,6 +646,7 @@ pub mod widget_tests {
             (false, "media-playback-start-symbolic", "header.play"),
         ] {
             show_play_button_state(&button, playing);
+            assert_eq!(play_button_shows_pause(&button), playing);
             assert_eq!(button.icon_name().as_deref(), Some(icon));
             assert_eq!(
                 button.tooltip_text().as_deref(),
@@ -538,7 +689,7 @@ pub mod widget_tests {
     /// A single click on the now-playing area runs the jump action; the
     /// second press of a double-click does not run it again.
     pub fn now_playing_click_jumps_to_playing() {
-        let now_playing = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        let now_playing: gtk::Widget = gtk::Box::new(gtk::Orientation::Horizontal, 0).upcast();
         attach_jump_to_playing(&now_playing);
         assert_eq!(
             now_playing.tooltip_text().as_deref(),
@@ -567,6 +718,155 @@ pub mod widget_tests {
         gesture.emit_by_name::<()>("released", &[&2i32, &0.0f64, &0.0f64]);
         assert_eq!(jumps.get(), 1);
     }
+
+    const LONG_TITLE: &str = "Symphony No. 9 in D Minor, Op. 125 \"Choral\": IV. Presto \u{2013} \
+        Allegro assai (Live at the Royal Albert Hall, 2012 Remaster)";
+    const LONG_DETAIL: &str = "Berliner Philharmoniker, Herbert von Karajan \u{2014} \
+        Beethoven: The Nine Symphonies (Deluxe Anniversary Edition)";
+
+    /// Show a track the way `playback::update_now_playing_ui` does.
+    fn show_track(widgets: &HeaderBarWidgets, title: &str, detail: &str) {
+        widgets.title_label.set_label(title);
+        widgets.artist_label.set_label(detail);
+    }
+
+    fn settle(done: impl Fn() -> bool, what: &str) {
+        let context = gtk::glib::MainContext::default();
+        for _ in 0..5_000 {
+            if done() {
+                return;
+            }
+            context.iteration(false);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        panic!("timed out waiting until {what}");
+    }
+
+    /// The now-playing text uses the room between the header's buttons, and
+    /// stays where it is when the track changes (#465). The header gets as
+    /// narrow with a long title as with none, and outside the header the
+    /// area asks for no more width than it shows.
+    pub fn now_playing_fills_the_header_between_its_buttons() {
+        let widgets = build_header_bar();
+        let header = widgets.header.clone();
+        let narrowest = header.measure(gtk::Orientation::Horizontal, -1).0;
+        show_track(&widgets, LONG_TITLE, LONG_DETAIL);
+        assert_eq!(
+            header.measure(gtk::Orientation::Horizontal, -1).0,
+            narrowest,
+            "a long title doesn't widen the narrowest header"
+        );
+
+        let window = gtk::Window::builder()
+            .default_width(1200)
+            .default_height(200)
+            .child(&header)
+            .build();
+        window.present();
+        settle(
+            || header.width() >= 1100 && widgets.title_label.width() > 0,
+            "the header is laid out",
+        );
+        let bounds = |widget: &gtk::Widget| {
+            widget
+                .compute_bounds(&header)
+                .expect("the widget is in the header")
+        };
+        let area = bounds(widgets.now_playing.upcast_ref());
+        let start = bounds(widgets.playback_box.upcast_ref());
+        let end = bounds(widgets.right_box.upcast_ref());
+        let start_gap = area.x() - (start.x() + start.width());
+        let end_gap = end.x() - (area.x() + area.width());
+        assert!(
+            (0.0..=12.0).contains(&start_gap) && (0.0..=12.0).contains(&end_gap),
+            "the area spans the space between the buttons: {start_gap} px after \
+             the playback buttons, {end_gap} px before the progress slider"
+        );
+        let art = bounds(widgets.album_art.upcast_ref());
+        let title = bounds(widgets.title_label.upcast_ref());
+        assert!(
+            title.x() + title.width() >= area.x() + area.width() - 1.0,
+            "the long title runs to the end of the area ({title:?} in {area:?})"
+        );
+        assert!(widgets.title_label.layout().is_ellipsized());
+
+        // Another track: the artwork and text start where they did.
+        show_track(&widgets, "Song", "Ada \u{2014} First");
+        settle(
+            || bounds(widgets.title_label.upcast_ref()).width() < title.width(),
+            "the short title is laid out",
+        );
+        assert_eq!(bounds(widgets.now_playing.upcast_ref()), area);
+        assert_eq!(bounds(widgets.album_art.upcast_ref()), art);
+        assert_eq!(bounds(widgets.title_label.upcast_ref()).x(), title.x());
+
+        window.set_child(gtk::Widget::NONE);
+        window.destroy();
+        header.set_title_widget(gtk::Widget::NONE);
+        let bar = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        bar.append(&widgets.now_playing);
+        assert!(
+            widgets
+                .now_playing
+                .measure(gtk::Orientation::Horizontal, -1)
+                .1
+                < FILL_TITLE_SLOT,
+            "outside the header the area asks for the width of what it shows"
+        );
+    }
+
+    /// Hovering shows the full title, artist and album with the click hint,
+    /// and the labels have no tooltips of their own to cover it.
+    pub fn now_playing_tooltip_shows_the_whole_track() {
+        let widgets = build_header_bar();
+        show_track(&widgets, LONG_TITLE, LONG_DETAIL);
+        assert!(widgets.now_playing.has_tooltip());
+        assert!(!widgets.title_label.has_tooltip());
+        assert!(!widgets.artist_label.has_tooltip());
+        let tooltip = gtk::glib::Object::new::<gtk::Tooltip>();
+        assert!(widgets
+            .now_playing
+            .emit_by_name::<bool>("query-tooltip", &[&0i32, &0i32, &false, &tooltip]));
+    }
+
+    /// The header is no taller than a stock `AdwHeaderBar` showing a window
+    /// title (#467): under this session's theme, then under libadwaita's
+    /// stylesheet, which the app uses. Run it last: libadwaita's stylesheet
+    /// stays for the rest of the session once it is initialized.
+    pub fn header_is_no_taller_than_a_stock_header() {
+        let display = gtk::gdk::Display::default().expect("a display");
+        let app_css = gtk::CssProvider::new();
+        app_css.load_from_string(include_str!("style.css"));
+        gtk::style_context_add_provider_for_display(
+            &display,
+            &app_css,
+            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+        );
+        let heights = || {
+            let stock = adw::HeaderBar::new();
+            stock.set_title_widget(Some(&adw::WindowTitle::new("Tributary", "Music")));
+            stock.pack_start(&gtk::Button::from_icon_name("media-skip-backward-symbolic"));
+            stock.pack_end(&gtk::Button::from_icon_name("open-menu-symbolic"));
+            let ours = build_header_bar();
+            show_track(&ours, LONG_TITLE, LONG_DETAIL);
+            let height =
+                |header: &adw::HeaderBar| header.measure(gtk::Orientation::Vertical, 1280).1;
+            (height(&stock), height(&ours.header))
+        };
+
+        let (stock, ours) = heights();
+        assert!(
+            ours <= stock,
+            "the session's theme: {ours} px, stock {stock} px"
+        );
+        adw::init().expect("libadwaita initializes");
+        let (stock, ours) = heights();
+        assert!(
+            ours <= stock,
+            "libadwaita's stylesheet: {ours} px, stock {stock} px"
+        );
+        gtk::style_context_remove_provider_for_display(&display, &app_css);
+    }
 }
 
 #[cfg(test)]
@@ -576,6 +876,27 @@ mod tests {
     use serde::Deserialize;
 
     use super::*;
+
+    #[test]
+    fn now_playing_tooltip_shows_the_track_and_the_click_hint() {
+        assert_eq!(
+            now_playing_tooltip_markup(
+                "Rock & Roll <Live>",
+                "Ada \u{2014} First",
+                "Jump to Playing Track"
+            )
+            .as_deref(),
+            Some(
+                "<b>Rock &amp; Roll &lt;Live&gt;</b>\nAda \u{2014} First\n\
+                 <small>Jump to Playing Track</small>"
+            )
+        );
+        // Nothing playing: the area's own tooltip, the click hint, shows.
+        assert_eq!(
+            now_playing_tooltip_markup("Not Playing", "", "Jump to Playing Track"),
+            None
+        );
+    }
 
     #[test]
     fn primary_menu_is_labelled_for_the_given_locale() {

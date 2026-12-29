@@ -156,15 +156,22 @@ fn build_window(parent: &gtk::Window, group: &adw::PreferencesGroup) -> adw::Win
         .resizable(false)
         .content(&view)
         .build();
-    let escape = gtk::ShortcutController::new();
-    escape.add_shortcut(gtk::Shortcut::new(
+    // Escape closes it, and so does Command-W or Control-W: the window is
+    // not one of the application's, so the application's own close shortcut
+    // never reaches it.
+    let close = gtk::ShortcutController::new();
+    close.add_shortcut(gtk::Shortcut::new(
         Some(gtk::KeyvalTrigger::new(
             gdk::Key::Escape,
             gdk::ModifierType::empty(),
         )),
         Some(gtk::NamedAction::new("window.close")),
     ));
-    window.add_controller(escape);
+    close.add_shortcut(gtk::Shortcut::new(
+        gtk::ShortcutTrigger::parse_string("<primary>w"),
+        Some(gtk::NamedAction::new("window.close")),
+    ));
+    window.add_controller(close);
     // The main window turns inert while its close drain runs; so does this
     // one, until it closes with it.
     parent
@@ -1048,8 +1055,12 @@ pub mod widget_tests {
         (window, panel)
     }
 
-    /// The action `window` runs for a bare `key`.
-    fn shortcut_action(window: &adw::Window, key: gdk::Key) -> Option<String> {
+    /// The action `window` runs for `key` with exactly `modifiers` held.
+    fn shortcut_action(
+        window: &adw::Window,
+        key: gdk::Key,
+        modifiers: gdk::ModifierType,
+    ) -> Option<String> {
         let controllers = window.observe_controllers();
         (0..controllers.n_items())
             .filter_map(|index| {
@@ -1066,7 +1077,7 @@ pub mod widget_tests {
                     .trigger()
                     .and_downcast::<gtk::KeyvalTrigger>()
                     .is_some_and(|trigger| {
-                        trigger.keyval() == key && trigger.modifiers().is_empty()
+                        trigger.keyval() == key && trigger.modifiers() == modifiers
                     })
             })
             .and_then(|shortcut| shortcut.action().and_downcast::<gtk::NamedAction>())
@@ -1108,8 +1119,14 @@ pub mod widget_tests {
         assert_eq!(open_over(&parent), 1);
 
         assert_eq!(
-            shortcut_action(&window, gdk::Key::Escape).as_deref(),
+            shortcut_action(&window, gdk::Key::Escape, gdk::ModifierType::empty()).as_deref(),
             Some("window.close")
+        );
+        let (key, primary) = gtk::accelerator_parse("<primary>w").expect("a valid accelerator");
+        assert_eq!(
+            shortcut_action(&window, key, primary).as_deref(),
+            Some("window.close"),
+            "Command-W or Control-W closes it too"
         );
         window
             .activate_action("window.close", None)

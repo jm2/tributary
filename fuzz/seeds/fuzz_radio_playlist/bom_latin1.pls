@@ -1,0 +1,2 @@
+Ôªø[playlist]
+file1=http://straﬂe.example/live

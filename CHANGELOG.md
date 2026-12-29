@@ -7,12 +7,71 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Playing track in the list** — The track list marks the row that is playing with a play icon, or
+  a pause icon while paused, and shows its text in bold in the accent colour. The mark follows the
+  song through sorting, searching and track changes, appears in narrow windows and for radio
+  stations, and screen readers announce the row as playing or paused. (#434)
+- **Keep playing in the background** — Turn on **Show in System Tray** (**Show in Menu Bar** on
+  macOS) in Preferences, and closing the window hides it while the music keeps playing. Click the
+  icon, or launch Tributary again, to bring the window back; the icon's menu also has Play/Pause,
+  Previous, Next and Quit. The switch is off by default, so closing the window still quits until
+  you turn it on. On Linux it needs a desktop that shows tray icons, such as KDE Plasma, Cinnamon or
+  Xfce, or GNOME with the AppIndicator extension. The desktop's media controls can now also bring
+  the window to the front and quit Tributary. (#436)
+- **My Stations** — You can now save your own internet radio stations under Internet Radio in the
+  sidebar. Click + beside My Stations and enter a name and an address. The address can be the
+  stream or a station playlist (`.pls`, `.m3u`, `.m3u8`, `.xspf` or `.asx`), which Tributary reads
+  when you play the station to find the stream. Right-click a station to edit or remove it. (#435)
+- **Remember server passwords** — The Add Server dialog and the sign-in dialog of a saved server
+  have a Remember password box, unticked by default. When it's ticked, Tributary keeps what the
+  server needs in the system keyring (Secret Service, Keychain or Credential Manager) and signs in
+  without asking next time. Jellyfin and Plex keep a revocable token instead of the password, and
+  nothing is written to `servers.json`. Right-click a saved server to forget its password;
+  removing the server forgets it too. Without a keyring, or if the server no longer accepts the
+  saved password, Tributary asks for it as before. Not available on Android. (#529)
+- **Shortcuts for Preferences and closing** — `Ctrl+,` (`Cmd+,` on macOS) opens Preferences, and the
+  main menu shows it. `Ctrl+W` (`Cmd+W`) closes the window, or the dialog in front of it, as the
+  close button does; it closes the equalizer too. On macOS, `Cmd+M` minimizes the window and
+  Control-click opens the context menu of a track or a sidebar item.
+
+### Fixed
+
+- **Now playing in wide windows** — The title, artist and album in the header bar now use all the
+  space between the playback buttons and the progress slider, starting beside the buttons, so
+  they're cut short only when the window is too narrow to show them. Hovering over them shows them
+  in full. (#465)
+- **Header bar height** — The header bar is now the same height as in other GNOME apps. The album
+  art in it is a little smaller, and the artist and album are in smaller type. (#467)
+- **Sidebar and browser sizes** — Tributary now remembers where you drag the dividers beside the
+  sidebar and below the browser, and puts them back the next time it starts. In a window of
+  another size they keep the same share of it. The sidebar and the browser also start a little
+  larger, so longer playlist names and more browser rows fit. (#522)
+- **Column widths** — Column widths you drag in the track list are now remembered the next time
+  Tributary starts, and Reset to Defaults under Visible Columns in Preferences puts them back too.
+  A column you size to its content, by double-clicking the edge of its heading, stays that way.
+  The internet radio lists keep widths of their own. Dragging the edge of a column after Title now
+  moves only that edge and the columns after it, instead of the columns before it; the last column
+  takes up any spare width until you resize the window, when Title takes it again. (#521)
+- **File names that aren't valid UTF-8** — Audio files whose names contain bytes that aren't valid
+  UTF-8, such as Latin-1 names from an older system, are now indexed, played, renamed, tag-edited
+  and copied to devices, and XSPF playlists export and import them exactly. Two such names that look
+  alike stay separate tracks. If a tag save on such a file is interrupted, the next scan puts the
+  original back under its exact name, when that name is at most 92 bytes long; a longer one stays
+  hidden until you move it back by hand, and its track loses its rating and play history. An
+  imported playlist entry for such a file that isn't in the library yet is kept, and links to
+  exactly that file once it is indexed; so does one for a name that really contains `�`. Tracks an
+  earlier version stored under an approximate name are kept with their ratings, play counts and
+  playlist entries instead of being removed at the next scan; Tributary can't tell which file they
+  meant, so they can't be played, and it says how many it keeps. (#258)
+
 ### Security
 
-- **Keyring on Linux** — Updated the D-Bus library that Tributary uses to reach the desktop keyring
-  (Secret Service). It fixes a published flaw that let another program on the desktop cut off
-  Tributary's connection to the keyring with one malformed message, so reading or saving Last.fm
-  credentials failed (RUSTSEC-2026-0724). Credentials saved before the update stay readable.
+- **Desktop message bus on Linux** — Tributary no longer loses its connection to the desktop's
+  message bus, which the tray icon and the system keyring use, when another program sends it a
+  malformed message. Updated the D-Bus library to fix this published flaw (RUSTSEC-2026-0724).
+  Last.fm sign-ins and passwords saved in the keyring before the update stay readable.
 
 ## [0.8.0] — 2026-12-24
 

@@ -81,6 +81,12 @@ insert_and_reject kvm-device '  - --device=kvm'
 insert_and_reject system-bus '  - --system-talk-name=org.freedesktop.UDisks2'
 insert_and_reject session-bus '  - --talk-name=org.example.Unreviewed'
 insert_and_reject broad-secret-bus '  - --talk-name=org.freedesktop.*'
+# The tray registers under its unique bus name: no StatusNotifierItem name is
+# owned, and the KDE namespace is not opened wider than the watcher.
+insert_and_reject tray-item-name '  - --own-name=org.kde.StatusNotifierItem-*'
+insert_and_reject broad-kde-bus '  - --talk-name=org.kde.*'
+replace_and_reject missing-tray-watcher \
+    '  - --talk-name=org.kde.StatusNotifierWatcher' '  - --talk-name=org.kde.StatusNotifierHost'
 append_block_and_reject duplicate-block 'finish-args:'
 append_block_and_reject quoted-key '"finish-args":'
 append_block_and_reject escaped-key '"finish\u002dargs":'

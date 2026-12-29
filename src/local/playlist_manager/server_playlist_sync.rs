@@ -1079,6 +1079,7 @@ async fn insert_server_snapshot_entries(
                 match_artist: Set(String::new()),
                 match_album: Set(String::new()),
                 match_duration_secs: Set(None),
+                match_native_path: Set(None),
                 match_file_path: Set(None),
             });
         }
@@ -2214,14 +2215,21 @@ mod tests {
             match_artist: Set("artist".to_string()),
             match_album: Set(String::new()),
             match_duration_secs: Set(None),
+            match_native_path: Set(None),
             match_file_path: Set(None),
         }
         .insert(&db)
         .await
         .expect("install older-binary drift");
-        track::ActiveModel {
+        // A drive-qualified path on Windows, so the track enters the match
+        // index there too and only the linked-playlist rule keeps it out.
+        let match_path = crate::local::native_path::fixture_path("/music/match.flac");
+        let local_match = track::ActiveModel {
             id: Set("local-match".to_string()),
-            file_path: Set("/music/match.flac".to_string()),
+            file_path: Set(match_path.clone()),
+            native_path: Set(crate::local::native_path::encode_exact_display_text(
+                &match_path,
+            )),
             title: Set("match".to_string()),
             artist_name: Set("artist".to_string()),
             album_artist_name: Set(None),
@@ -2245,6 +2253,10 @@ mod tests {
         .insert(&db)
         .await
         .expect("insert local match");
+        assert!(
+            local_match.native_file_path().is_some(),
+            "the control track is matchable on this platform"
+        );
 
         assert_eq!(manager.reconcile_all().await.unwrap(), 0);
         assert!(playlist_entry::Entity::find_by_id("linked-local-orphan")

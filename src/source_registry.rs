@@ -933,17 +933,52 @@ impl ResolvedSourceStream {
     }
 }
 
+/// How playback turns an accepted public locator into the URL it loads.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum PublicStreamResolution {
+    /// The locator is the stream (Radio-Browser rows).
+    Direct,
+    /// The locator is a user-saved station URL that may name a station
+    /// playlist; it is resolved by the hardened radio resolver at each play.
+    StationPlaylist,
+}
+
+/// One accepted public locator and how it is resolved at play time.
+#[derive(Clone)]
+struct PublicStream {
+    endpoint: PublicHttpEndpoint,
+    resolution: PublicStreamResolution,
+}
+
 /// One exact public locator contribution owned by an accepted source view.
 pub struct PublicStreamContribution {
     track_id: TrackId,
-    endpoint: PublicHttpEndpoint,
+    stream: PublicStream,
 }
 
 impl PublicStreamContribution {
+    /// A locator that is the stream itself.
     pub fn new(track_id: TrackId, endpoint: Url) -> BackendResult<Self> {
+        Self::with_resolution(track_id, endpoint, PublicStreamResolution::Direct)
+    }
+
+    /// A saved station URL, which may name a station playlist that playback
+    /// resolves each time the station plays.
+    pub fn station_playlist(track_id: TrackId, endpoint: Url) -> BackendResult<Self> {
+        Self::with_resolution(track_id, endpoint, PublicStreamResolution::StationPlaylist)
+    }
+
+    fn with_resolution(
+        track_id: TrackId,
+        endpoint: Url,
+        resolution: PublicStreamResolution,
+    ) -> BackendResult<Self> {
         Ok(Self {
             track_id,
-            endpoint: PublicHttpEndpoint::new(endpoint)?,
+            stream: PublicStream {
+                endpoint: PublicHttpEndpoint::new(endpoint)?,
+                resolution,
+            },
         })
     }
 }
@@ -954,7 +989,7 @@ impl PublicStreamContribution {
 /// before publication. Snapshot projections contain only `tracks`.
 pub struct AcceptedView {
     tracks: Arc<Vec<Track>>,
-    public_streams: HashMap<TrackId, PublicHttpEndpoint>,
+    public_streams: HashMap<TrackId, PublicStream>,
     incomplete: bool,
 }
 
@@ -993,7 +1028,7 @@ impl AcceptedView {
                 )));
             }
             if public_streams
-                .insert(contribution.track_id, contribution.endpoint)
+                .insert(contribution.track_id, contribution.stream)
                 .is_some()
             {
                 return Err(BackendError::Internal(anyhow::anyhow!(
@@ -1047,7 +1082,7 @@ pub enum ViewLoadResult {
 
 struct AcceptedSourcePayload {
     tracks: Arc<Vec<Track>>,
-    public_streams: HashMap<TrackId, PublicHttpEndpoint>,
+    public_streams: HashMap<TrackId, PublicStream>,
     regular_playlist_capability: RegularPlaylistCapability,
     regular_playlist_index: RegularPlaylistTrackIndex,
     incomplete: bool,
@@ -1573,6 +1608,9 @@ struct SourceRegistryInner {
     runtime: tokio::runtime::Handle,
     playback_reference_binding: PlaybackReferenceBinding,
     built_ins: Mutex<HashMap<SourceId, BuiltInInstallation>>,
+    /// The user's saved radio stations, published by the built-in radio
+    /// adapter's "My Stations" view.
+    custom_stations: Arc<crate::radio::stations::CustomStationCatalogue>,
     external_sessions: Mutex<HashMap<SourceId, ProvenanceClaimId>>,
     /// Written identities per source that no post-mutation refresh has
     /// published yet, versioned per track: each save bumps every track it
@@ -1742,6 +1780,7 @@ impl SourceRegistry {
                 runtime,
                 playback_reference_binding: PlaybackReferenceBinding(Arc::new(())),
                 built_ins: Mutex::new(built_ins),
+                custom_stations: Arc::default(),
                 external_sessions: Mutex::new(HashMap::new()),
                 mutation_refresh_pending: Mutex::new(HashMap::new()),
                 mutation_refresh_versions: Mutex::new(HashMap::new()),
@@ -2289,12 +2328,37 @@ impl SourceRegistry {
     pub fn refresh_builtin_radio_view(&self, view: ViewOrigin) -> Option<u64> {
         let source_id = SourceId::radio_browser();
         if self.current_builtin_epoch(source_id).is_none() {
-            let candidate = crate::radio::adapter::RadioBrowserAdapter::new()
-                .map(|adapter| Box::new(adapter) as Box<dyn ManagedSourceAdapter>);
+            let candidate = crate::radio::adapter::RadioBrowserAdapter::new(Arc::clone(
+                &self.inner.custom_stations,
+            ))
+            .map(|adapter| Box::new(adapter) as Box<dyn ManagedSourceAdapter>);
             self.install_builtin_candidate(source_id, candidate)?;
         }
 
         self.refresh_view(source_id, view)
+    }
+
+    /// Replace the saved radio stations without publishing them.
+    ///
+    /// Used once at start-up; the "My Stations" view publishes the list when
+    /// it is next refreshed.
+    pub fn set_custom_stations(&self, stations: Vec<crate::radio::stations::CustomStation>) {
+        self.inner.custom_stations.replace(stations);
+    }
+
+    /// The saved radio stations as they are now.
+    pub fn custom_stations(&self) -> Arc<[crate::radio::stations::CustomStation]> {
+        self.inner.custom_stations.snapshot()
+    }
+
+    /// Replace the saved radio stations and refresh the "My Stations" view so
+    /// the change is published, and a removed station stops being playable.
+    pub fn replace_custom_stations(
+        &self,
+        stations: Vec<crate::radio::stations::CustomStation>,
+    ) -> Option<u64> {
+        self.inner.custom_stations.replace(stations);
+        self.refresh_builtin_radio_view(crate::radio::adapter::my_stations_view_origin())
     }
 
     fn current_builtin_epoch(&self, source_id: SourceId) -> Option<u64> {
@@ -2840,11 +2904,28 @@ impl SourceRegistry {
             expected_session_epoch,
             |payload| payload.public_streams.get(&track_id).cloned(),
         ) {
+            let PublicStream {
+                endpoint,
+                resolution,
+            } = resolved.value;
+            // Only playback resolves a station playlist; speculative and
+            // download callers never consume public streams and must not
+            // cause network requests.
+            let endpoint = if resolution == PublicStreamResolution::StationPlaylist
+                && class == StreamResolutionClass::Playback
+            {
+                self.resolve_station_playlist(endpoint).await?
+            } else {
+                endpoint
+            };
+            // The view's lease and generation were captured before the
+            // resolver awaited; `consume` rechecks both, so a station removed
+            // or replaced meanwhile still fails closed.
             let authority: Arc<dyn PublicHttpAuthority> = self.inner.clone();
             let authority = Arc::downgrade(&authority);
             return Ok(ResolvedSourceStream::Http(MediaRequest::PublicHttp(
                 ResolvedPublicHttpRequest::new(
-                    resolved.value,
+                    endpoint,
                     resolved.authority,
                     authority,
                     source_id,
@@ -2872,6 +2953,25 @@ impl SourceRegistry {
             }
             AdapterStream::File(media) => ResolvedSourceStream::File(media),
         })
+    }
+
+    /// Resolve a saved station URL on the Tokio runtime: playback awaits
+    /// this from the GTK main loop, which has no reactor for the bounded
+    /// HTTP client.
+    async fn resolve_station_playlist(
+        &self,
+        endpoint: PublicHttpEndpoint,
+    ) -> BackendResult<PublicHttpEndpoint> {
+        let station_url = endpoint.cloned_url();
+        let resolved = self
+            .inner
+            .runtime
+            .spawn(crate::radio::resolve::resolve_station_stream(station_url))
+            .await
+            .map_err(|_| {
+                BackendError::Internal(anyhow::anyhow!("station playlist resolution stopped"))
+            })??;
+        PublicHttpEndpoint::new(resolved)
     }
 
     pub async fn resolve_artwork(
@@ -3415,7 +3515,7 @@ impl ProvenanceClaims {
         true
     }
 
-    #[cfg(test)]
+    /// Whether `publisher` still holds this exact claim.
     pub fn contains(
         &self,
         source_id: SourceId,
@@ -7671,7 +7771,7 @@ mod tests {
 
         let mut first = fixture_track(shared_id.clone());
         first.title = "First source".to_string();
-        first.file_path = Some(format!("/private/{secret}"));
+        first.file_path = Some(format!("/private/{secret}").into());
         first.stream_url = Some(
             Url::parse(&format!("https://stream.invalid/audio?token={secret}"))
                 .expect("fixture URL"),
@@ -8621,6 +8721,78 @@ mod tests {
             "https://radio.invalid/newest?format=flac"
         );
         registry.shutdown().wait().await;
+    }
+
+    #[tokio::test]
+    async fn saved_station_playlists_resolve_only_for_playback_and_removal_revokes_them() {
+        use crate::radio::adapter::my_stations_view_origin;
+        use crate::radio::stations::CustomStation;
+
+        let playlist = MockResponse::text("[playlist]\nFile1=https://stream.example/live\n");
+        let service = MockHttpService::start(vec![
+            MockRoute::get("/station.pls").replies([playlist.clone(), playlist])
+        ])
+        .await;
+        let registry = registry();
+        let source_id = SourceId::radio_browser();
+        let view = my_stations_view_origin();
+        let station =
+            CustomStation::new("Mine", &format!("{}/station.pls", service.base_url())).unwrap();
+        let generation = registry
+            .replace_custom_stations(vec![station.clone()])
+            .expect("My Stations refresh admitted");
+        let session_epoch = wait_for_view(&registry, source_id, &view, generation).await;
+        assert!(
+            service.requests().is_empty(),
+            "loading the view fetches nothing"
+        );
+
+        let speculative = registry
+            .resolve_stream_classified(
+                source_id,
+                session_epoch,
+                station.track_id(),
+                StreamResolutionClass::Speculative,
+            )
+            .await
+            .expect("speculative resolution");
+        assert_eq!(
+            consume_public(speculative).expect("current").as_str(),
+            station.url
+        );
+        assert!(service.requests().is_empty(), "only playback resolves");
+
+        let playback = registry
+            .resolve_stream(source_id, session_epoch, station.track_id())
+            .await
+            .expect("playback resolution");
+        assert!(playback.is_active());
+        assert_eq!(service.requests().len(), 1);
+
+        let pending = registry
+            .resolve_stream(source_id, session_epoch, station.track_id())
+            .await
+            .expect("second playback resolution");
+        assert_eq!(
+            consume_public(playback).expect("current").as_str(),
+            "https://stream.example/live"
+        );
+
+        let generation = registry
+            .replace_custom_stations(Vec::new())
+            .expect("removal refresh admitted");
+        wait_for_view(&registry, source_id, &view, generation).await;
+        assert!(
+            consume_public(pending).is_err(),
+            "removing the station revokes a resolved request"
+        );
+        assert!(registry
+            .resolve_stream(source_id, session_epoch, station.track_id())
+            .await
+            .is_err());
+        assert_eq!(&*registry.custom_stations(), &[] as &[CustomStation]);
+        registry.shutdown().wait().await;
+        service.finish().await;
     }
 
     #[tokio::test]

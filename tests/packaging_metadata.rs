@@ -1679,6 +1679,69 @@ fn tls_compiles_only_the_aws_lc_rs_crypto_provider() {
 }
 
 #[test]
+fn linux_dbus_users_share_one_patched_zbus_on_its_own_runtime() {
+    let linux = &manifest()["target"]["cfg(target_os = \"linux\")"]["dependencies"];
+    let features = |name: &str| -> Vec<String> {
+        linux[name]["features"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{name} must list its features"))
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect()
+    };
+    for name in ["zbus", "ksni", "zbus-secret-service-keyring-store"] {
+        assert_eq!(
+            linux[name]["default-features"].as_bool(),
+            Some(false),
+            "{name} defaults must not pick a runtime implicitly (ksni's is Tokio)"
+        );
+    }
+    assert_eq!(features("zbus"), ["default-rt", "proxy"]);
+    assert_eq!(features("ksni"), ["zruntime"]);
+    assert_eq!(
+        features("zbus-secret-service-keyring-store"),
+        ["rt-default", "crypto-rust"],
+        "the keyring session must use zbus's runtime and the pure-Rust crypto backend"
+    );
+
+    // RUSTSEC-2026-0724: zbus before 6.9.0 stops reading a connection when a
+    // message header carries an unknown field. One zbus, and a patched one.
+    let zbus = locked_version(ROOT_LOCK, "zbus");
+    let release: Vec<u64> = zbus
+        .split('.')
+        .take(2)
+        .map(|part| part.parse().expect("numeric zbus version"))
+        .collect();
+    assert!(
+        release >= vec![6, 9],
+        "zbus {zbus} is affected by RUSTSEC-2026-0724"
+    );
+
+    // An optional dependency appears in the lockfile only once some crate in
+    // the graph enables it, on any target.
+    let lock: Value = toml::from_str(ROOT_LOCK).expect("Cargo lockfile must parse");
+    let packages = lock["package"].as_array().expect("package records");
+    for package in packages {
+        let name = package["name"].as_str().unwrap_or_default();
+        assert!(
+            !matches!(name, "openssl" | "openssl-sys"),
+            "no OpenSSL backend may enter the build: {name}"
+        );
+        if matches!(name, "zbus" | "ksni" | "secret-service") {
+            let dependencies = package["dependencies"].as_array().expect("dependencies");
+            assert!(
+                !dependencies
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .any(|dependency| dependency.split(' ').next() == Some("tokio")),
+                "{name} must not run D-Bus on Tokio"
+            );
+        }
+    }
+}
+
+#[test]
 fn fuzz_harness_shares_the_root_lockfile_without_joining_default_builds() {
     let workspace = &manifest()["workspace"];
     assert_eq!(

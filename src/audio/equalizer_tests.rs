@@ -6,6 +6,9 @@ use gstreamer as gst;
 use gtk::glib;
 
 use super::*;
+use crate::audio::test_support::{
+    describe_pipeline_states, dump_pipeline_graph, playbin_test_lock,
+};
 use crate::ui::preferences::AppConfig;
 
 /// RMS level in dBFS of a sine with amplitude 0.25, the tone most tests use.
@@ -330,6 +333,20 @@ fn loudest(structure: &gst::StructureRef, field: &str) -> f64 {
         .fold(f64::NEG_INFINITY, f64::max)
 }
 
+/// Panic for a pipeline that posted nothing for ten seconds, with its
+/// element states and (when `GST_DEBUG_DUMP_DOT_DIR` is set) its graph.
+fn stalled(what: &str, pipeline: &gst::Element) -> ! {
+    let Some(bin) = pipeline.downcast_ref::<gst::Bin>() else {
+        panic!("{what} stalled");
+    };
+    let name = format!("tributary-equalizer-stall-{}", pipeline.name());
+    let graph = dump_pipeline_graph(bin, &name);
+    panic!(
+        "{what} stalled\n  pipeline states: {}\n  pipeline graph: {graph}",
+        describe_pipeline_states(bin)
+    );
+}
+
 /// Play the pipeline to the end and return each `level` message's
 /// `(peak, rms)` in dBFS. Leaves the pipeline in `NULL`, as a track change does.
 fn run(pipeline: &impl IsA<gst::Element>) -> Vec<(f64, f64)> {
@@ -339,7 +356,7 @@ fn run(pipeline: &impl IsA<gst::Element>) -> Vec<(f64, f64)> {
     loop {
         let message = bus
             .timed_pop(gst::ClockTime::from_seconds(10))
-            .expect("pipeline stalled");
+            .unwrap_or_else(|| stalled("pipeline", pipeline.upcast_ref()));
         match message.view() {
             gst::MessageView::Element(element) => {
                 if let Some(level) = element.structure().filter(|s| s.name() == "level") {
@@ -573,6 +590,7 @@ fn the_installed_bin_follows_rate_and_channel_changes_between_loads() {
     if !plugins_available() {
         return;
     }
+    let _playbin = playbin_test_lock();
     let dir = tempfile::tempdir().unwrap();
     let (playbin, equalizer) = level_playbin();
     equalizer.apply(&EqualizerSettings {
@@ -630,7 +648,7 @@ fn play_recovering(playbin: &gst::Element, equalizer: &PlayerEqualizer) -> (bool
     loop {
         let message = bus
             .timed_pop(gst::ClockTime::from_seconds(10))
-            .expect("playback stalled");
+            .unwrap_or_else(|| stalled("playback", playbin));
         match message.view() {
             gst::MessageView::Error(error) => {
                 assert!(!recovered, "error after recovery: {}", error.error());
@@ -658,6 +676,7 @@ fn an_error_inside_the_equalizer_drops_it_and_playback_continues() {
     if !plugins_available() {
         return;
     }
+    let _playbin = playbin_test_lock();
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("tone.wav");
     write_tone_file(&file, 44_100, 2);

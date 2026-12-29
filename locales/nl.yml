@@ -2,9 +2,9 @@
 app:
   not_playing: "Niets afspelen"
   scanning: "Bibliotheek scannen…"
-  unsupported_file_names_skipped:
-    one: "%{count} audiobestand overgeslagen: de naam is geen geldige UTF-8"
-    other: "%{count} audiobestanden overgeslagen: de namen zijn geen geldige UTF-8"
+  unmatched_tracks_kept:
+    one: "%{count} nummer kan niet worden afgespeeld: een eerdere versie heeft de bestandsnaam onnauwkeurig opgeslagen. De geschiedenis en beoordeling blijven bewaard."
+    other: "%{count} nummers kunnen niet worden afgespeeld: een eerdere versie heeft de bestandsnamen onnauwkeurig opgeslagen. De geschiedenis en beoordelingen blijven bewaard."
   live: "LIVE"
 
 # ── Header bar ─────────────────────────────────────────────────────
@@ -41,17 +41,39 @@ sidebar:
   top_clicked: "Meest beluisterd"
   top_voted: "Hoogst gewaardeerd"
   stations_near_me: "Stations in de buurt"
+  my_stations: "Mijn stations"
   playlists: "Afspeellijsten"
   devices: "Apparaten"
   usb_device: "USB-apparaat"
   add_server: "Server toevoegen"
   remove_server: "Server verwijderen"
+  forget_password: "Opgeslagen wachtwoord vergeten"
   disconnect: "Verbinding verbreken"
   new_playlist_menu: "Nieuwe afspeellijst"
   new_smart_playlist_menu: "Nieuwe slimme afspeellijst"
   rename: "Hernoemen"
   delete: "Verwijderen"
   edit_smart_playlist: "Slimme afspeellijst bewerken…"
+
+# ── My Stations (saved internet radio) ────────────────────────────
+radio_stations:
+  add_menu: "Station toevoegen…"
+  add_heading: "Station toevoegen"
+  edit_heading: "Station bewerken"
+  edit_menu: "Station bewerken…"
+  remove_menu: "Verwijderen uit Mijn stations"
+  dialog_body: "Voer het adres van een stream in, of van een afspeellijst van het station (.pls, .m3u, .m3u8, .xspf of .asx)."
+  name_placeholder: "Naam van het station"
+  url_placeholder: "Adres van stream of afspeellijst"
+  name_invalid: "Voer een naam in van maximaal %{count} tekens."
+  url_invalid: "Voer een http://- of https://-adres in zonder gebruikersnaam, wachtwoord of #fragment."
+  remove_heading: "Station verwijderen?"
+  remove_body: "‘%{name}’ wordt verwijderd uit Mijn stations. U kunt het station later opnieuw toevoegen."
+  remove_many_heading: "Stations verwijderen?"
+  remove_many_body: "De geselecteerde stations worden verwijderd uit Mijn stations. U kunt ze later opnieuw toevoegen."
+  empty: "Nog geen opgeslagen stations. Gebruik de knop + naast Mijn stations om er een toe te voegen."
+  save_failed: "Uw stations konden niet worden opgeslagen. Er is niets gewijzigd."
+  limit_reached: "Mijn stations is vol. Verwijder een station om een ander toe te voegen."
 
 # ── Browser ────────────────────────────────────────────────────────
 browser:
@@ -91,6 +113,11 @@ columns:
   country: "Land"
   state_province: "Provincie"
 
+# ── Tracklist rows ─────────────────────────────────────────────────
+tracklist:
+  playing: "Wordt afgespeeld"
+  paused: "Gepauzeerd"
+
 # ── Track ratings ─────────────────────────────────────────────
 ratings:
   unrated: "Niet beoordeeld"
@@ -116,6 +143,15 @@ preferences:
   devices: "Apparaten"
   scan_local_devices_title: "Gekoppelde apparaten scannen"
   scan_local_devices_subtitle: "Gekoppelde schijven en shares, zoals USB-schijven en netwerkkoppelingen, tonen en op muziek scannen."
+  # Preferences → Background Playback (#436). Linux and Windows say tray;
+  # macOS says menu bar.
+  background_playback: "Afspelen op de achtergrond"
+  tray_title: "Tonen in systeemvak"
+  menu_bar_title: "Tonen in menubalk"
+  tray_subtitle: "Na het sluiten van het venster blijft Tributary afspelen. Gebruik het pictogram in het systeemvak om het venster weer te tonen of af te sluiten."
+  menu_bar_subtitle: "Na het sluiten van het venster blijft Tributary afspelen. Gebruik het pictogram in de menubalk om het venster weer te tonen of af te sluiten."
+  tray_unavailable: "Deze desktop toont geen pictogrammen in het systeemvak, dus het venster sluiten sluit Tributary af. In GNOME voegt de extensie AppIndicator ze toe."
+  tray_failed: "Het pictogram kon niet worden getoond, dus het venster sluiten sluit Tributary af."
   chromecast: "Chromecast"
   cast_fixed_port_title: "Vaste poort gebruiken"
   cast_fixed_port_subtitle: "Chromecast-apparaten maken verbinding met deze poort om audio op te halen, zodat één firewallregel ze kan toelaten. Om een wijziging tijdens het casten toe te passen, schakelt u over naar een andere uitvoer en weer terug."
@@ -175,6 +211,12 @@ dialogs:
   missing_server_url: "Voer een geldig serveradres in, zoals https://music.example.com."
   missing_username: "Voer een gebruikersnaam in."
   missing_password: "Voer een wachtwoord in."
+  remember_password: "Wachtwoord onthouden"
+  remember_password_unavailable: "De systeemsleutelbos is niet beschikbaar, dus dit wachtwoord kan niet worden onthouden."
+  remembered_password_not_saved: "Het wachtwoord voor ‘%{name}’ kon niet in de systeemsleutelbos worden opgeslagen."
+  remembered_password_forgotten: "Het opgeslagen wachtwoord voor ‘%{name}’ is verwijderd."
+  remembered_password_none: "Er is geen wachtwoord opgeslagen voor ‘%{name}’."
+  remembered_password_not_removed: "De systeemsleutelbos was niet bereikbaar, dus een eventueel opgeslagen wachtwoord voor ‘%{name}’ is niet verwijderd."
   new_playlist_heading: "Nieuwe afspeellijst"
   playlist_name: "Naam afspeellijst"
   rename_playlist_heading: "Afspeellijst hernoemen"
@@ -223,7 +265,6 @@ playlist_io:
   import_success_heading: "XSPF-afspeellijst geïmporteerd"
   import_warning_heading: "XSPF-afspeellijst met waarschuwingen geïmporteerd"
   import_success_body: "‘%{name}’ is geïmporteerd.\n\nOvereenkomend: %{matched}\nNiet overeenkomend (behouden): %{unmatched}\nMislukt (niet geïmporteerd): %{failed}"
-  import_skipped_unsupported_names: "Overgeslagen (bestandsnaam geen geldige UTF-8): %{count}"
   import_failed_heading: "XSPF-afspeellijst kon niet worden geïmporteerd"
   import_rollback_body: "%{error}\n\nEr is geen afspeellijst of item vastgelegd; alle databasewijzigingen zijn teruggedraaid."
   import_worker_failed_body: "Het importproces is gestopt voordat het een resultaat kon melden: %{error}\n\nEr is geen vastgelegde afspeellijst gepubliceerd."
@@ -665,6 +706,12 @@ rhythmbox_migration:
       automatic_rating_semantics: "beoordelingsregel van automatische afspeellijst kan niet exact worden weergegeven"
       invalid_occurrence: "item heeft geen bruikbare lokale bestandslocatie"
       unmatched_occurrence: "item blijft behouden als niet-gevonden pad"
+
+# The tray (menu bar on macOS) icon's menu. Labels carry no mnemonics.
+tray:
+  show_window: "Tributary tonen"
+  hide_window: "Tributary verbergen"
+  quit: "Tributary afsluiten"
 
 # ── Equalizer ──────────────────────────────────────────────────────
 equalizer:

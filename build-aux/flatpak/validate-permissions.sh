@@ -79,6 +79,7 @@ require_once "--filesystem=/mnt:rw"
 require_once "--talk-name=org.gtk.vfs.*"
 require_once "--talk-name=org.freedesktop.secrets"
 require_once "--own-name=org.mpris.MediaPlayer2.tributary"
+require_once "--talk-name=org.kde.StatusNotifierWatcher"
 require_once "--filesystem=xdg-data/themes:ro"
 require_once "--filesystem=xdg-data/icons:ro"
 
@@ -101,6 +102,7 @@ for entry in $finish_args; do
         "--talk-name=org.gtk.vfs.*" | \
         "--talk-name=org.freedesktop.secrets" | \
         "--own-name=org.mpris.MediaPlayer2.tributary" | \
+        "--talk-name=org.kde.StatusNotifierWatcher" | \
         "--filesystem=xdg-data/themes:ro" | \
         "--filesystem=xdg-data/icons:ro")
             entry_count=$((entry_count + 1))
@@ -111,6 +113,6 @@ for entry in $finish_args; do
     esac
 done
 
-[ "$entry_count" -eq 15 ] || fail "expected exactly 15 reviewed finish arguments (found $entry_count)"
+[ "$entry_count" -eq 16 ] || fail "expected exactly 16 reviewed finish arguments (found $entry_count)"
 
 echo "Flatpak permission policy is valid: $manifest"

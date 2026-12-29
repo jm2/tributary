@@ -1852,19 +1852,83 @@ fn with_leaf_commit_lock(
 /// replacement. The uuid makes the name unpredictable and collision-free,
 /// and the original leaf contributes a bounded prefix so a long leaf cannot
 /// exceed the filesystem's name limit once the suffix is appended.
+///
+/// A leaf of at most [`QUARANTINE_LEAF_MAX`] bytes is kept whole, in its
+/// native encoding, even when it is not valid UTF-8 (#258), so
+/// [`quarantined_original_leaf`] can give back the exact name an interrupted
+/// save hid the original from. A longer leaf contributes a lossy prefix cut
+/// at that bound.
 fn quarantine_name(leaf: &OsStr) -> OsString {
-    let lossy = leaf.to_string_lossy();
-    let mut prefix = String::new();
-    for character in lossy.chars() {
-        if prefix.len() + character.len_utf8() > 96 {
-            break;
+    let mut name = OsString::from(".");
+    if leaf.as_encoded_bytes().len() <= QUARANTINE_LEAF_MAX {
+        name.push(leaf);
+    } else {
+        let lossy = leaf.to_string_lossy();
+        let mut prefix = String::new();
+        for character in lossy.chars() {
+            if prefix.len() + character.len_utf8() > QUARANTINE_LEAF_MAX {
+                break;
+            }
+            prefix.push(character);
         }
-        prefix.push(character);
+        name.push(prefix);
     }
-    format!(".{prefix}{QUARANTINE_MARKER}{}", Uuid::new_v4().simple()).into()
+    name.push(QUARANTINE_MARKER);
+    name.push(Uuid::new_v4().simple().to_string());
+    name
 }
 
 const QUARANTINE_MARKER: &str = ".tributary-replaced-";
+
+/// Bytes of the original leaf a quarantine name keeps.
+const QUARANTINE_LEAF_MAX: usize = 96;
+
+/// The longest kept leaf that is certainly whole. A lossy spelling is never
+/// shorter than the leaf it spells, and a cut prefix stops less than one
+/// character (four bytes) short of [`QUARANTINE_LEAF_MAX`], so a cut prefix
+/// is always longer than this.
+const QUARANTINE_WHOLE_LEAF_MAX: usize = QUARANTINE_LEAF_MAX - 4;
+
+/// The original leaf `name` was made from by [`quarantine_name`], when the
+/// name keeps it whole and exactly.
+///
+/// `None` for a name that is not a quarantine name, a leaf that may have been
+/// cut, and `.` or `..`. A kept leaf that is valid UTF-8 and holds U+FFFD is
+/// refused too: builds before #258 spelled a leaf that is not valid UTF-8
+/// lossily, so the character may stand for bytes the name no longer has.
+pub(super) fn quarantined_original_leaf(name: &OsStr) -> Option<OsString> {
+    const SUFFIX_LEN: usize = QUARANTINE_MARKER.len() + 32;
+    if !is_quarantine_file(Path::new(name)) {
+        return None;
+    }
+    let bytes = name.as_encoded_bytes();
+    let kept = bytes.get(1..bytes.len().checked_sub(SUFFIX_LEN)?)?;
+    if kept.is_empty()
+        || kept.len() > QUARANTINE_WHOLE_LEAF_MAX
+        || kept == b"."
+        || kept == b".."
+        || std::str::from_utf8(kept).is_ok_and(|text| text.contains(char::REPLACEMENT_CHARACTER))
+    {
+        return None;
+    }
+    // The leading dot and the suffix are ASCII, one byte and one UTF-16 unit
+    // each, so the kept leaf is the same span in either encoding.
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        Some(OsStr::from_bytes(kept).to_owned())
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::{OsStrExt, OsStringExt};
+        let wide: Vec<u16> = name.encode_wide().collect();
+        Some(OsString::from_wide(wide.get(1..wide.len() - SUFFIX_LEN)?))
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        std::str::from_utf8(kept).ok().map(OsString::from)
+    }
+}
 
 /// Return whether `path` has the exact shape [`quarantine_name`] emits:
 /// `.<leaf prefix>.tributary-replaced-<32 lowercase hex digits>`.
@@ -3290,6 +3354,74 @@ mod tests {
         ] {
             assert!(!is_quarantine_file(&music.join(name)), "{name}");
         }
+    }
+
+    /// A short leaf comes back exactly from its quarantine name; a leaf the
+    /// name may have cut, or spelled lossily, does not come back at all.
+    #[test]
+    fn quarantine_names_give_back_only_a_whole_exact_leaf() {
+        let round_trip = |leaf: &OsStr| quarantined_original_leaf(&quarantine_name(leaf));
+        for leaf in [
+            "song.flac",
+            "é",
+            "x".repeat(QUARANTINE_WHOLE_LEAF_MAX).as_str(),
+        ] {
+            assert_eq!(
+                round_trip(OsStr::new(leaf)).as_deref(),
+                Some(OsStr::new(leaf))
+            );
+        }
+        for leaf in [
+            "x".repeat(QUARANTINE_WHOLE_LEAF_MAX + 1),
+            "x".repeat(300),
+            "é".repeat(60),
+            // An earlier build's lossy spelling looks just like this.
+            "a\u{FFFD}.flac".to_owned(),
+        ] {
+            let name = quarantine_name(OsStr::new(&leaf));
+            assert!(is_quarantine_file(Path::new(&name)), "{name:?}");
+            assert_eq!(quarantined_original_leaf(&name), None, "{leaf}");
+        }
+        for name in [
+            "song.flac",
+            ".tributary-replaced-0123456789abcdef0123456789abcdef",
+            "...tributary-replaced-0123456789abcdef0123456789abcdef",
+            "....tributary-replaced-0123456789abcdef0123456789abcdef",
+            ".song.flac.tributary-replaced-0123456789ABCDEF0123456789abcdef",
+        ] {
+            assert_eq!(quarantined_original_leaf(OsStr::new(name)), None, "{name}");
+        }
+    }
+
+    /// A leaf that is not valid UTF-8 is kept byte for byte (#258), so it is
+    /// told apart from a sibling whose name renders identically.
+    #[cfg(unix)]
+    #[test]
+    fn a_quarantine_name_keeps_a_leaf_that_is_not_utf8() {
+        use std::os::unix::ffi::OsStrExt;
+
+        let leaf = OsStr::from_bytes(b"date\xff.flac");
+        let name = quarantine_name(leaf);
+        assert!(is_quarantine_file(Path::new(&name)));
+        assert_eq!(quarantined_original_leaf(&name).as_deref(), Some(leaf));
+        assert_ne!(
+            quarantined_original_leaf(&name).as_deref(),
+            Some(OsStr::from_bytes(b"date\xfe.flac"))
+        );
+    }
+
+    /// The same on Windows, for a name with an unpaired surrogate.
+    #[cfg(windows)]
+    #[test]
+    fn a_quarantine_name_keeps_a_leaf_with_an_unpaired_surrogate() {
+        use std::os::windows::ffi::OsStringExt;
+
+        let units: Vec<u16> = "date.flac".encode_utf16().chain([0xD800]).collect();
+        let leaf = OsString::from_wide(&units);
+        assert!(leaf.to_str().is_none());
+        let name = quarantine_name(&leaf);
+        assert!(is_quarantine_file(Path::new(&name)));
+        assert_eq!(quarantined_original_leaf(&name), Some(leaf));
     }
 
     #[test]

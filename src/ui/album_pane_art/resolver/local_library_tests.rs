@@ -65,6 +65,9 @@ async fn seed_authorized_local_track(
     crate::db::entities::track::ActiveModel {
         id: Set(track_id.to_string()),
         file_path: Set(track_path.to_string_lossy().into_owned()),
+        native_path: Set(Some(
+            crate::local::native_path::encode(&track_path).expect("storable fixture path"),
+        )),
         title: Set("Title".to_string()),
         artist_name: Set("Artist".to_string()),
         album_title: Set("Album".to_string()),

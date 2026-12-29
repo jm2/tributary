@@ -9,7 +9,7 @@ mod track_object;
 
 pub use browser_item::{AlbumArtCandidate, BrowserItem, FolderRowKind};
 pub use source_object::{HeaderKind, PlaylistSidebarKind, SourceObject};
-pub use track_object::TrackObject;
+pub use track_object::{NowPlaying, TrackObject};
 pub use track_object::{
     PlaylistOccurrenceBinding, PlaylistOccurrenceState, PlaylistRowUnavailableReason,
 };

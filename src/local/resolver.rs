@@ -6,7 +6,7 @@
 //! heuristics belong to playlist reconciliation, never playback.
 
 use std::fs::File;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -109,6 +109,11 @@ pub enum LocalMediaResolutionError {
     InvalidTrackId,
     #[error("local track is no longer in the library")]
     Missing,
+    /// The row has no exact native path (#258): an earlier version stored a
+    /// name it could not render exactly, and nothing proves which file the
+    /// row named. It is never resolved through its display text.
+    #[error("local track's file could not be identified exactly")]
+    Unidentified,
     #[error("local media database lookup failed")]
     Database {
         #[source]
@@ -434,18 +439,21 @@ pub async fn resolve_track_with_class(
     }
 
     let model = load_track(db, track_id).await?;
+    // Only the exact native path names the file; display text never does.
+    let path = model
+        .native_file_path()
+        .ok_or(LocalMediaResolutionError::Unidentified)?;
     let AuthorizedRoot {
         expected,
         root,
         marker,
-    } = select_authorized_root(db, &model.file_path, configured_roots).await?;
-    let path = PathBuf::from(&model.file_path);
+    } = select_authorized_root(db, &path, configured_roots).await?;
     let acquired = acquire_authority_probe(class, track_id, &root, &path, &marker).await?;
 
     // The blocking handle acquisition is intentionally outside SQLite. Re-read
     // both bindings afterward so a concurrent reconciliation/root demotion
     // cannot publish authority acquired for an obsolete database snapshot.
-    verify_unchanged(db, track_id, &model.file_path, &expected).await?;
+    verify_unchanged(db, track_id, model.native_path.as_deref(), &expected).await?;
 
     let extension = path
         .extension()
@@ -486,7 +494,7 @@ async fn load_track(
         .ok_or(LocalMediaResolutionError::Missing)
 }
 
-/// Select the authoritative configured root containing `file_path`.
+/// Select the authoritative configured root containing `path`.
 ///
 /// Fails closed when no configured root contains the path, when the owning
 /// root is not currently authoritative, or when its identity marker is
@@ -494,14 +502,13 @@ async fn load_track(
 /// later re-read can detect a concurrent demotion.
 async fn select_authorized_root(
     db: &DatabaseConnection,
-    file_path: &str,
+    path: &Path,
     configured_roots: &[String],
 ) -> Result<AuthorizedRoot, LocalMediaResolutionError> {
     let states = library_root::Entity::find()
         .all(db)
         .await
         .map_err(|source| LocalMediaResolutionError::Database { source })?;
-    let path = PathBuf::from(file_path);
     let Some((state, root)) = configured_root_states(&states, configured_roots)
         .into_iter()
         .find(|(_, root)| path.starts_with(root))
@@ -592,7 +599,7 @@ async fn acquire_authority_probe(
 async fn verify_unchanged(
     db: &DatabaseConnection,
     track_id: &str,
-    file_path: &str,
+    native_path: Option<&[u8]>,
     expected: &ExpectedRootAuthorityState,
 ) -> Result<(), LocalMediaResolutionError> {
     let current_model = track::Entity::find_by_id(track_id.to_string())
@@ -605,7 +612,7 @@ async fn verify_unchanged(
         .await
         .map_err(|source| LocalMediaResolutionError::Database { source })?
         .ok_or(LocalMediaResolutionError::ChangedDuringResolution)?;
-    if current_model.file_path != file_path || !expected.matches(&current_state) {
+    if current_model.native_path.as_deref() != native_path || !expected.matches(&current_state) {
         return Err(LocalMediaResolutionError::ChangedDuringResolution);
     }
     Ok(())
@@ -833,6 +840,9 @@ mod tests {
         track::ActiveModel {
             id: Set(id.to_string()),
             file_path: Set(path.to_string_lossy().into_owned()),
+            native_path: Set(Some(
+                crate::local::native_path::encode(path).expect("storable fixture path"),
+            )),
             title: Set("Title".to_string()),
             artist_name: Set("Artist".to_string()),
             album_title: Set("Album".to_string()),
@@ -1024,6 +1034,67 @@ mod tests {
         assert!(!expected.matches(&changed));
     }
 
+    /// Two files whose names differ only in a byte that is not valid UTF-8
+    /// render to the same text; each row plays exactly its own file.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn non_utf8_names_resolve_to_their_own_files() {
+        use std::os::unix::ffi::OsStrExt;
+
+        let db = database().await;
+        let directory = tempfile::tempdir().expect("temporary media directory");
+        let first = directory
+            .path()
+            .join(std::ffi::OsStr::from_bytes(b"song\xff.flac"));
+        let second = directory
+            .path()
+            .join(std::ffi::OsStr::from_bytes(b"song\xfe.flac"));
+        std::fs::write(&first, b"first").expect("write first fixture");
+        std::fs::write(&second, b"second").expect("write second fixture");
+        assert_eq!(first.to_string_lossy(), second.to_string_lossy());
+        authorize_root(&db, directory.path()).await;
+        let roots = configured(directory.path());
+        model("first", &first)
+            .insert(&db)
+            .await
+            .expect("insert first");
+        model("second", &second)
+            .insert(&db)
+            .await
+            .expect("insert second");
+
+        for (id, path, contents) in [
+            ("first", &first, b"first".as_slice()),
+            ("second", &second, b"second".as_slice()),
+        ] {
+            let media = resolve_track(&db, id, &roots)
+                .await
+                .expect("resolve exact path");
+            assert_eq!(local_media_path(&media), path.as_path());
+            assert_eq!(read_media(&media), contents);
+        }
+    }
+
+    /// A row without an exact native path is refused before any filesystem
+    /// access, even when its display text names a real file.
+    #[tokio::test]
+    async fn a_row_without_an_exact_path_is_never_resolved_by_its_text() {
+        let db = database().await;
+        let directory = tempfile::tempdir().expect("temporary media directory");
+        let decoy = directory.path().join("song\u{FFFD}.flac");
+        std::fs::write(&decoy, b"decoy").expect("write decoy fixture");
+        authorize_root(&db, directory.path()).await;
+        let roots = configured(directory.path());
+        let mut row = model("unidentified", &decoy);
+        row.native_path = Set(None);
+        row.insert(&db).await.expect("insert unidentified row");
+
+        let error = resolve_track(&db, "unidentified", &roots)
+            .await
+            .expect_err("an unidentified row must not resolve");
+        assert!(matches!(error, LocalMediaResolutionError::Unidentified));
+    }
+
     #[tokio::test]
     async fn exact_non_uuid_id_observes_a_committed_rename_at_use() {
         let db = database().await;
@@ -1053,6 +1124,9 @@ mod tests {
             .expect("row exists")
             .into();
         active.file_path = Set(new_path.to_string_lossy().into_owned());
+        active.native_path = Set(Some(
+            crate::local::native_path::encode(&new_path).expect("storable fixture path"),
+        ));
         active.update(&db).await.expect("commit rename");
 
         let current_media = resolve_track(&db, "legacy:not-a-uuid", &roots)

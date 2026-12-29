@@ -877,14 +877,7 @@ fn handle_import_playlist(
             // Carry an explicit committed result or a user-visible error back
             // to GTK. A dropped sender is handled as a failure too.
             let (result_tx, result_rx) = tokio::sync::oneshot::channel::<
-                Result<
-                    (
-                        String,
-                        crate::local::playlist_manager::PlaylistImportCounts,
-                        usize,
-                    ),
-                    String,
-                >,
+                Result<(String, crate::local::playlist_manager::PlaylistImportCounts), String>,
             >();
 
             let path_clone = path.clone();
@@ -919,11 +912,7 @@ fn handle_import_playlist(
                                 .into_owned()
                         })?;
 
-                    Ok((
-                        result.playlist.name,
-                        result.counts,
-                        imported.unsupported_names,
-                    ))
+                    Ok((result.playlist.name, result.counts))
                 }
                 .await;
 
@@ -939,21 +928,16 @@ fn handle_import_playlist(
             let playlist_sidebar_refresh = playlist_sidebar_refresh.clone();
             glib::MainContext::default().spawn_local(async move {
                 match result_rx.await {
-                    Ok(Ok((pname, counts, unsupported_names))) => {
+                    Ok(Ok((pname, counts))) => {
                         info!(
                             name = %pname,
                             matched = counts.matched,
                             unmatched = counts.unmatched,
                             failed = counts.failed,
-                            unsupported_names,
                             "XSPF playlist import complete"
                         );
-                        let (heading, body) = import_summary_copy(
-                            &rust_i18n::locale(),
-                            &pname,
-                            counts,
-                            unsupported_names,
-                        );
+                        let (heading, body) =
+                            import_summary_copy(&rust_i18n::locale(), &pname, counts);
                         // The manager returned only after the playlist and
                         // all retained entries committed together. The new row
                         // still comes only from the engine-owned publication.
@@ -977,17 +961,14 @@ fn handle_import_playlist(
     );
 }
 
-/// The heading and body reporting one committed XSPF import.
-///
-/// Entries skipped for unsupported file names get their own line and make
-/// the import a warning, like entries that failed to import.
+/// The heading and body reporting one committed XSPF import. Entries that
+/// failed to import make it a warning.
 fn import_summary_copy(
     locale: &str,
     name: &str,
     counts: crate::local::playlist_manager::PlaylistImportCounts,
-    unsupported_names: usize,
 ) -> (String, String) {
-    let mut body = rust_i18n::t!(
+    let body = rust_i18n::t!(
         "playlist_io.import_success_body",
         locale = locale,
         name = name,
@@ -996,15 +977,7 @@ fn import_summary_copy(
         failed = counts.failed
     )
     .into_owned();
-    if unsupported_names > 0 {
-        body.push('\n');
-        body.push_str(&rust_i18n::t!(
-            "playlist_io.import_skipped_unsupported_names",
-            locale = locale,
-            count = unsupported_names
-        ));
-    }
-    let heading = if counts.failed == 0 && unsupported_names == 0 {
+    let heading = if counts.failed == 0 {
         rust_i18n::t!("playlist_io.import_success_heading", locale = locale)
     } else {
         rust_i18n::t!("playlist_io.import_warning_heading", locale = locale)
@@ -1259,27 +1232,23 @@ mod tests {
     }
 
     #[test]
-    fn import_summary_reports_skipped_unsupported_names_as_a_warning() {
-        let counts = crate::local::playlist_manager::PlaylistImportCounts {
+    fn import_summary_warns_only_when_entries_failed() {
+        let clean = crate::local::playlist_manager::PlaylistImportCounts {
             matched: 3,
             unmatched: 1,
             failed: 0,
         };
-
-        let (heading, body) = import_summary_copy("en", "Mix", counts, 0);
+        let (heading, _) = import_summary_copy("en", "Mix", clean);
         assert_eq!(heading, "XSPF Playlist Imported");
-        assert!(!body.contains("UTF-8"));
 
-        let (heading, body) = import_summary_copy("en", "Mix", counts, 2);
+        let failed = crate::local::playlist_manager::PlaylistImportCounts { failed: 2, ..clean };
+        let (heading, body) = import_summary_copy("en", "Mix", failed);
         assert_eq!(heading, "XSPF Playlist Imported with Warnings");
-        assert!(
-            body.ends_with("\nSkipped (file name not valid UTF-8): 2"),
-            "{body}"
-        );
+        assert!(body.contains('2'), "{body}");
 
         for locale in rust_i18n::available_locales!() {
-            let (_, localized) = import_summary_copy(&locale, "Mix", counts, 2);
-            let (_, english) = import_summary_copy("en", "Mix", counts, 2);
+            let (_, localized) = import_summary_copy(&locale, "Mix", failed);
+            let (_, english) = import_summary_copy("en", "Mix", failed);
             assert!(localized.contains('2'), "{locale}: {localized}");
             if locale != "en" {
                 assert_ne!(localized, english, "{locale} must not fall back to English");

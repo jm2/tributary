@@ -1,6 +1,7 @@
 //! Confirmation dialogs for irreversible sidebar actions.
 //!
-//! Deleting a playlist and removing a saved server ask first. Cancel is both
+//! Deleting a playlist, removing a saved server, and removing saved radio
+//! stations ask first. Cancel is both
 //! the default and the close response, so Enter, Escape, and dismissing the
 //! dialog never run the action; only the destructive response does.
 
@@ -65,6 +66,26 @@ pub(super) fn remove_server(name: &str, on_confirm: impl FnOnce() + 'static) -> 
     )
 }
 
+/// Confirmation before removing the saved radio station called `name`.
+pub(super) fn remove_station(name: &str, on_confirm: impl FnOnce() + 'static) -> adw::AlertDialog {
+    destructive_confirmation(
+        &rust_i18n::t!("radio_stations.remove_heading"),
+        &rust_i18n::t!("radio_stations.remove_body", name = name),
+        &rust_i18n::t!("dialogs.remove"),
+        on_confirm,
+    )
+}
+
+/// Confirmation before removing several saved radio stations at once.
+pub(super) fn remove_stations(on_confirm: impl FnOnce() + 'static) -> adw::AlertDialog {
+    destructive_confirmation(
+        &rust_i18n::t!("radio_stations.remove_many_heading"),
+        &rust_i18n::t!("radio_stations.remove_many_body"),
+        &rust_i18n::t!("dialogs.remove"),
+        on_confirm,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::{authorizes, CANCEL_RESPONSE, CONFIRM_RESPONSE};
@@ -88,11 +109,15 @@ mod tests {
                 "dialogs.remove_server_heading",
                 "dialogs.remove_server_body",
                 "dialogs.remove",
+                "radio_stations.remove_heading",
+                "radio_stations.remove_body",
+                "radio_stations.remove_many_heading",
+                "radio_stations.remove_many_body",
             ] {
                 let text = rust_i18n::t!(key, locale = locale, name = name);
                 let english = rust_i18n::t!(key, locale = "en", name = name);
                 assert!(!text.contains("%{"), "{locale}.{key} left a placeholder");
-                if key.ends_with("_body") {
+                if key.ends_with("_body") && !key.ends_with("_many_body") {
                     assert!(text.contains(name), "{locale}.{key} must name the item");
                 }
                 if locale != "en" {
@@ -147,5 +172,9 @@ pub mod widget_tests {
         assert_runs_only_on_the_destructive_response(|action| {
             super::remove_server("Living Room", action)
         });
+        assert_runs_only_on_the_destructive_response(|action| {
+            super::remove_station("Night Owl", action)
+        });
+        assert_runs_only_on_the_destructive_response(super::remove_stations);
     }
 }

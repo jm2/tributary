@@ -2,9 +2,9 @@
 app:
   not_playing: "Rien en lecture"
   scanning: "Analyse de la bibliothèque…"
-  unsupported_file_names_skipped:
-    one: "%{count} fichier audio ignoré : son nom n’est pas en UTF-8 valide"
-    other: "%{count} fichiers audio ignorés : leurs noms ne sont pas en UTF-8 valide"
+  unmatched_tracks_kept:
+    one: "%{count} piste ne peut pas être lue : une version précédente a enregistré son nom de fichier de façon inexacte. Son historique et sa note sont conservés."
+    other: "%{count} pistes ne peuvent pas être lues : une version précédente a enregistré leurs noms de fichier de façon inexacte. Leur historique et leurs notes sont conservés."
   live: "EN DIRECT"
 
 # ── Header bar ─────────────────────────────────────────────────────
@@ -41,17 +41,39 @@ sidebar:
   top_clicked: "Les plus écoutées"
   top_voted: "Les mieux notées"
   stations_near_me: "Stations à proximité"
+  my_stations: "Mes stations"
   playlists: "Listes de lecture"
   devices: "Appareils"
   usb_device: "Périphérique USB"
   add_server: "Ajouter un serveur"
   remove_server: "Supprimer le serveur"
+  forget_password: "Oublier le mot de passe enregistré"
   disconnect: "Déconnecter"
   new_playlist_menu: "Nouvelle liste de lecture"
   new_smart_playlist_menu: "Nouvelle liste de lecture intelligente"
   rename: "Renommer"
   delete: "Supprimer"
   edit_smart_playlist: "Modifier la liste intelligente…"
+
+# ── My Stations (saved internet radio) ────────────────────────────
+radio_stations:
+  add_menu: "Ajouter une station…"
+  add_heading: "Ajouter une station"
+  edit_heading: "Modifier la station"
+  edit_menu: "Modifier la station…"
+  remove_menu: "Retirer de Mes stations"
+  dialog_body: "Saisissez l’adresse d’un flux ou d’une liste de lecture de station (.pls, .m3u, .m3u8, .xspf ou .asx)."
+  name_placeholder: "Nom de la station"
+  url_placeholder: "Adresse du flux ou de la liste"
+  name_invalid: "Saisissez un nom de %{count} caractères au maximum."
+  url_invalid: "Saisissez une adresse http:// ou https:// sans nom d’utilisateur, mot de passe ni #fragment."
+  remove_heading: "Retirer la station ?"
+  remove_body: "« %{name} » sera retirée de Mes stations. Vous pourrez l’ajouter de nouveau plus tard."
+  remove_many_heading: "Retirer les stations ?"
+  remove_many_body: "Les stations sélectionnées seront retirées de Mes stations. Vous pourrez les ajouter de nouveau plus tard."
+  empty: "Aucune station enregistrée pour l’instant. Utilisez le bouton + à côté de Mes stations pour en ajouter une."
+  save_failed: "Impossible d’enregistrer vos stations. Rien n’a été modifié."
+  limit_reached: "Mes stations est plein. Retirez une station pour en ajouter une autre."
 
 # ── Browser ────────────────────────────────────────────────────────
 browser:
@@ -91,6 +113,11 @@ columns:
   country: "Pays"
   state_province: "Région"
 
+# ── Tracklist rows ─────────────────────────────────────────────────
+tracklist:
+  playing: "En lecture"
+  paused: "En pause"
+
 # ── Track ratings ─────────────────────────────────────────────
 ratings:
   unrated: "Non noté"
@@ -116,6 +143,15 @@ preferences:
   devices: "Appareils"
   scan_local_devices_title: "Analyser les appareils montés"
   scan_local_devices_subtitle: "Lister et analyser les lecteurs et partages montés, comme les clés USB et les montages réseau, à la recherche de musique."
+  # Preferences → Background Playback (#436). Linux and Windows say tray;
+  # macOS says menu bar.
+  background_playback: "Lecture en arrière-plan"
+  tray_title: "Afficher dans la zone de notification"
+  menu_bar_title: "Afficher dans la barre des menus"
+  tray_subtitle: "Fermer la fenêtre laisse Tributary jouer. L’icône de la zone de notification permet de réafficher la fenêtre ou de quitter."
+  menu_bar_subtitle: "Fermer la fenêtre laisse Tributary jouer. L’icône de la barre des menus permet de réafficher la fenêtre ou de quitter."
+  tray_unavailable: "Ce bureau n’affiche pas d’icônes dans la zone de notification, donc fermer la fenêtre quitte Tributary. Sous GNOME, l’extension AppIndicator les ajoute."
+  tray_failed: "L’icône n’a pas pu être affichée, donc fermer la fenêtre quitte Tributary."
   chromecast: "Chromecast"
   cast_fixed_port_title: "Utiliser un port fixe"
   cast_fixed_port_subtitle: "Les appareils Chromecast se connectent à ce port pour récupérer le son ; une seule règle de pare-feu suffit donc à les autoriser. Pour appliquer une modification pendant la diffusion, passez à une autre sortie puis revenez."
@@ -175,6 +211,12 @@ dialogs:
   missing_server_url: "Saisissez une adresse de serveur valide, par exemple https://music.example.com."
   missing_username: "Saisissez un nom d’utilisateur."
   missing_password: "Saisissez un mot de passe."
+  remember_password: "Mémoriser le mot de passe"
+  remember_password_unavailable: "Le trousseau du système n’est pas disponible : ce mot de passe ne peut pas être mémorisé."
+  remembered_password_not_saved: "Impossible d’enregistrer le mot de passe de « %{name} » dans le trousseau du système."
+  remembered_password_forgotten: "Le mot de passe enregistré de « %{name} » a été supprimé."
+  remembered_password_none: "Aucun mot de passe n’est enregistré pour « %{name} »."
+  remembered_password_not_removed: "Le trousseau du système est injoignable : un éventuel mot de passe enregistré pour « %{name} » n’a pas été supprimé."
   new_playlist_heading: "Nouvelle liste de lecture"
   playlist_name: "Nom de la liste"
   rename_playlist_heading: "Renommer la liste de lecture"
@@ -223,7 +265,6 @@ playlist_io:
   import_success_heading: "Liste XSPF importée"
   import_warning_heading: "Liste XSPF importée avec des avertissements"
   import_success_body: "« %{name} » a été importée.\n\nCorrespondances : %{matched}\nSans correspondance (conservées) : %{unmatched}\nÉchecs (non importées) : %{failed}"
-  import_skipped_unsupported_names: "Ignorées (nom de fichier non valide en UTF-8) : %{count}"
   import_failed_heading: "Impossible d’importer la liste XSPF"
   import_rollback_body: "%{error}\n\nAucune liste ni entrée n’a été validée ; toutes les modifications de la base de données ont été annulées."
   import_worker_failed_body: "Le processus d’importation s’est arrêté avant de fournir un résultat : %{error}\n\nAucune liste validée n’a été publiée."
@@ -665,6 +706,12 @@ rhythmbox_migration:
       automatic_rating_semantics: "la règle de note de la liste automatique ne peut pas être représentée exactement"
       invalid_occurrence: "l’entrée ne comporte aucun emplacement de fichier local utilisable"
       unmatched_occurrence: "l’entrée est conservée comme chemin sans correspondance"
+
+# The tray (menu bar on macOS) icon's menu. Labels carry no mnemonics.
+tray:
+  show_window: "Afficher Tributary"
+  hide_window: "Masquer Tributary"
+  quit: "Quitter Tributary"
 
 # ── Equalizer ──────────────────────────────────────────────────────
 equalizer:

@@ -2,9 +2,9 @@
 app:
   not_playing: "未在播放"
   scanning: "正在扫描音乐库…"
-  unsupported_file_names_skipped:
-    one: "已跳过 %{count} 个音频文件：文件名不是有效的 UTF-8"
-    other: "已跳过 %{count} 个音频文件：文件名不是有效的 UTF-8"
+  unmatched_tracks_kept:
+    one: "%{count} 首曲目无法播放：早期版本未准确保存其文件名。播放历史和评分已保留。"
+    other: "%{count} 首曲目无法播放：早期版本未准确保存其文件名。播放历史和评分已保留。"
   live: "直播"
 
 # ── Header bar ─────────────────────────────────────────────────────
@@ -41,17 +41,39 @@ sidebar:
   top_clicked: "最热门"
   top_voted: "最高评分"
   stations_near_me: "附近电台"
+  my_stations: "我的电台"
   playlists: "播放列表"
   devices: "设备"
   usb_device: "USB 设备"
   add_server: "添加服务器"
   remove_server: "移除服务器"
+  forget_password: "忘记已保存的密码"
   disconnect: "断开连接"
   new_playlist_menu: "新建播放列表"
   new_smart_playlist_menu: "新建智能播放列表"
   rename: "重命名"
   delete: "删除"
   edit_smart_playlist: "编辑智能播放列表…"
+
+# ── My Stations (saved internet radio) ────────────────────────────
+radio_stations:
+  add_menu: "添加电台…"
+  add_heading: "添加电台"
+  edit_heading: "编辑电台"
+  edit_menu: "编辑电台…"
+  remove_menu: "从我的电台中移除"
+  dialog_body: "输入流地址，或电台播放列表（.pls、.m3u、.m3u8、.xspf 或 .asx）的地址。"
+  name_placeholder: "电台名称"
+  url_placeholder: "流或播放列表地址"
+  name_invalid: "请输入不超过 %{count} 个字符的名称。"
+  url_invalid: "请输入不含用户名、密码或 #片段的 http:// 或 https:// 地址。"
+  remove_heading: "移除电台？"
+  remove_body: "“%{name}”将从我的电台中移除。您可以稍后重新添加。"
+  remove_many_heading: "移除所选电台？"
+  remove_many_body: "所选电台将从我的电台中移除。您可以稍后重新添加。"
+  empty: "尚未保存任何电台。使用“我的电台”旁的 + 按钮添加。"
+  save_failed: "无法保存您的电台，因此未做任何更改。"
+  limit_reached: "我的电台已满。请移除一个电台后再添加。"
 
 # ── Browser ────────────────────────────────────────────────────────
 browser:
@@ -91,6 +113,11 @@ columns:
   country: "国家"
   state_province: "省/州"
 
+# ── Tracklist rows ─────────────────────────────────────────────────
+tracklist:
+  playing: "正在播放"
+  paused: "已暂停"
+
 # ── Track ratings ─────────────────────────────────────────────
 ratings:
   unrated: "未评分"
@@ -116,6 +143,15 @@ preferences:
   devices: "设备"
   scan_local_devices_title: "扫描已挂载的设备"
   scan_local_devices_subtitle: "列出并扫描已挂载的驱动器和共享（如 USB 驱动器和网络挂载）中的音乐。"
+  # Preferences → Background Playback (#436). Linux and Windows say tray;
+  # macOS says menu bar.
+  background_playback: "后台播放"
+  tray_title: "在系统托盘中显示"
+  menu_bar_title: "在菜单栏中显示"
+  tray_subtitle: "关闭窗口后 Tributary 会继续播放。使用托盘图标可重新显示窗口或退出。"
+  menu_bar_subtitle: "关闭窗口后 Tributary 会继续播放。使用菜单栏图标可重新显示窗口或退出。"
+  tray_unavailable: "此桌面不显示托盘图标，因此关闭窗口会退出 Tributary。在 GNOME 中，AppIndicator 扩展可以添加托盘图标。"
+  tray_failed: "无法显示图标，因此关闭窗口会退出 Tributary。"
   chromecast: "Chromecast"
   cast_fixed_port_title: "使用固定端口"
   cast_fixed_port_subtitle: "Chromecast 设备通过此端口连接以获取音频，因此只需一条防火墙规则即可放行。若要在投放时应用更改，请切换到其他输出后再切换回来。"
@@ -175,6 +211,12 @@ dialogs:
   missing_server_url: "请输入有效的服务器地址，例如 https://music.example.com。"
   missing_username: "请输入用户名。"
   missing_password: "请输入密码。"
+  remember_password: "记住密码"
+  remember_password_unavailable: "系统密钥环不可用，因此无法记住此密码。"
+  remembered_password_not_saved: "无法将“%{name}”的密码保存到系统密钥环。"
+  remembered_password_forgotten: "已移除“%{name}”的已保存密码。"
+  remembered_password_none: "“%{name}”没有已保存的密码。"
+  remembered_password_not_removed: "无法访问系统密钥环，因此“%{name}”可能已保存的密码未被移除。"
   new_playlist_heading: "新建播放列表"
   playlist_name: "播放列表名称"
   rename_playlist_heading: "重命名播放列表"
@@ -223,7 +265,6 @@ playlist_io:
   import_success_heading: "已导入 XSPF 播放列表"
   import_warning_heading: "已导入 XSPF 播放列表，但有警告"
   import_success_body: "已导入“%{name}”。\n\n已匹配：%{matched}\n未匹配（已保留）：%{unmatched}\n失败（未导入）：%{failed}"
-  import_skipped_unsupported_names: "已跳过（文件名不是有效的 UTF-8）：%{count}"
   import_failed_heading: "无法导入 XSPF 播放列表"
   import_rollback_body: "%{error}\n\n未提交播放列表或任何条目；所有数据库更改均已回滚。"
   import_worker_failed_body: "导入进程在报告结果前已停止：%{error}\n\n未显示任何已提交的播放列表。"
@@ -665,6 +706,12 @@ rhythmbox_migration:
       automatic_rating_semantics: "无法精确表示自动播放列表的评分规则"
       invalid_occurrence: "条目中没有可用的本地文件位置"
       unmatched_occurrence: "条目将作为未匹配路径保留"
+
+# The tray (menu bar on macOS) icon's menu. Labels carry no mnemonics.
+tray:
+  show_window: "显示 Tributary"
+  hide_window: "隐藏 Tributary"
+  quit: "退出 Tributary"
 
 # ── Equalizer ──────────────────────────────────────────────────────
 equalizer:

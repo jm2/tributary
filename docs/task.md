@@ -1,6 +1,6 @@
 # Tributary backlog index
 
-Last reconciled: 2026-12-24 (0.8.0 released; earlier release dates are in the changelog).
+Last reconciled: 2026-12-27 (0.8.0 released; earlier release dates are in the changelog).
 
 **GitHub issues are the source of truth.** Each issue holds its own scope, acceptance criteria,
 discussion, and state. This file only maps the stable IDs used in older docs, commits, and PR
@@ -23,11 +23,9 @@ GitHub.
 
 | ID | Issue | Scope | State |
 | --- | --- | --- | --- |
-| R11 | [#258](https://github.com/jm2/tributary/issues/258) | Non-UTF-8 local file names | Safe refusal shipped (#410): such files are skipped with a notice. Quarantining rows stored by older versions and a lossless path key remain |
+| R11 | [#258](https://github.com/jm2/tributary/issues/258) | Non-UTF-8 local file names | Lossless native path key, a migration that keeps rows it can't prove, and lossless XSPF are implemented (replacing #410's refusal); see the [design status](native-path-authority-design.md#0-implementation-status). A persisted native locator for unmatched imported entries and non-UTF-8 Rhythmbox locations remain |
 | P2.1-B | [#50](https://github.com/jm2/tributary/issues/50) | Last.fm scrobbling | LF1 (#289), LF2 (#305), LF3 (#308) merged; #335 and #337 fixed (#391). LF4 (packaged credentials, live acceptance) and [#336](https://github.com/jm2/tributary/issues/336) (local-library attribution, after LF4) open |
-| P2.3-C | [#29](https://github.com/jm2/tributary/issues/29) | Separator, count-opacity, and alignment refinements | Merged (#179); visual and accessibility sign-off per [acceptance-p2.3-c.md](acceptance-p2.3-c.md) pending |
 | P2.4-F | — | Chromecast IPv6 media | Merged (#174, #278); a check against a real IPv6 receiver is pending |
-| P3.2 | [#8](https://github.com/jm2/tributary/issues/8) | Copy to devices | Copy to Device shipped (#404) for mounted storage; Android sync over MTP is not supported and keeps #8 open |
 | P3.3-B | — | Queue every file from a multi-file OS open | Blocked on a product decision |
 | P3.4-C | — | Remove the macOS channel-cap workaround | Blocked on an upstream GStreamer fix and multichannel hardware tests |
 
@@ -56,10 +54,12 @@ GitHub.
 | P2.2-B | [#46](https://github.com/jm2/tributary/issues/46) | Drag to a file manager: #405, released in 0.7.0; dragging remote tracks stays unavailable |
 | P2.3-A | [#14](https://github.com/jm2/tributary/issues/14) | Folder browsing: `455e786`, with R3–R6 and R10 |
 | P2.3-B | [#39](https://github.com/jm2/tributary/issues/39) | Album artwork in the browser: #171 |
+| P2.3-C | [#29](https://github.com/jm2/tributary/issues/29) | #179; the issue was closed on 2026-10-22 |
 | P2.4-A, P2.4-B | [#49](https://github.com/jm2/tributary/issues/49) | Equalizer design #183; implementation #368 (replaced #220) |
 | P2.4-C | — | AirPlay sender design #170; the sender itself (P2.4-D/E) was dropped, see below |
 | P2.4-G | — | Optional MPD supervision: #173, with fixes in #375 |
 | P3.1 | [#11](https://github.com/jm2/tributary/issues/11) | Download action: #403, with refusal notices in #415 |
+| P3.2 | [#8](https://github.com/jm2/tributary/issues/8) | Copy to Device for mounted storage: #404, released in 0.7.0; MTP isn't supported (see the roadmap), and #8 was closed on 2026-12-27 |
 | P3.4-B | — | Advisory exceptions re-reviewed before 0.7.0: `rkyv` left the lockfile with `rust_decimal` 1.43.0, so none remain; `paste` is only an unmaintained-crate warning |
 | P1.x, P2.1-A, P3.3-A, P3.4-A, P3.4-D | — | Completed before 2026-09-09; see the history file |
 

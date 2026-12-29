@@ -18,24 +18,32 @@ use super::objects::TrackObject;
 use super::preferences;
 use super::source_navigation::{SourceNavigation, SourceRequest};
 
-/// Stable GTK/navigation keys for the three Radio-Browser view lanes.
+/// Stable GTK/navigation keys for the built-in radio view lanes: the three
+/// Radio-Browser lists and the user's saved stations.
 pub const TOP_CLICK_SOURCE_KEY: &str = "radio-topclick";
 pub const TOP_VOTE_SOURCE_KEY: &str = "radio-topvote";
 pub const NEARME_SOURCE_KEY: &str = "radio-nearme";
+pub const MY_STATIONS_SOURCE_KEY: &str = "radio-mystations";
+
+/// Every built-in radio navigation key, in sidebar order.
+pub const RADIO_SOURCE_KEYS: [&str; 4] = [
+    TOP_CLICK_SOURCE_KEY,
+    TOP_VOTE_SOURCE_KEY,
+    NEARME_SOURCE_KEY,
+    MY_STATIONS_SOURCE_KEY,
+];
 
 const TOP_CLICK_VIEW_KEY: &str = "top-clicked";
 const TOP_VOTE_VIEW_KEY: &str = "top-voted";
 const NEARME_VIEW_KEY: &str = "near-me";
+const MY_STATIONS_VIEW_KEY: &str = "my-stations";
 
 /// IDs of the columns to show when viewing radio stations.
 const RADIO_VISIBLE_COLUMNS: &[&str] = &["Title", "Artist", "Album", "Genre", "Bitrate", "Format"];
 
 /// Check if a backend type is an exact built-in radio view.
 pub fn is_radio_backend(backend_type: &str) -> bool {
-    matches!(
-        backend_type,
-        TOP_CLICK_SOURCE_KEY | TOP_VOTE_SOURCE_KEY | NEARME_SOURCE_KEY
-    )
+    RADIO_SOURCE_KEYS.contains(&backend_type)
 }
 
 /// Convert one exact navigation key into its typed lifecycle view origin.
@@ -44,6 +52,7 @@ pub fn radio_view_origin(source_key: &str) -> Option<ViewOrigin> {
         TOP_CLICK_SOURCE_KEY => TOP_CLICK_VIEW_KEY,
         TOP_VOTE_SOURCE_KEY => TOP_VOTE_VIEW_KEY,
         NEARME_SOURCE_KEY => NEARME_VIEW_KEY,
+        MY_STATIONS_SOURCE_KEY => MY_STATIONS_VIEW_KEY,
         _ => return None,
     };
     Some(ViewOrigin::radio(view_key).expect("static radio view keys are valid"))
@@ -55,6 +64,7 @@ pub fn radio_source_key(view: &ViewOrigin) -> Option<&'static str> {
         ViewOrigin::Radio(key) if key == TOP_CLICK_VIEW_KEY => Some(TOP_CLICK_SOURCE_KEY),
         ViewOrigin::Radio(key) if key == TOP_VOTE_VIEW_KEY => Some(TOP_VOTE_SOURCE_KEY),
         ViewOrigin::Radio(key) if key == NEARME_VIEW_KEY => Some(NEARME_SOURCE_KEY),
+        ViewOrigin::Radio(key) if key == MY_STATIONS_VIEW_KEY => Some(MY_STATIONS_SOURCE_KEY),
         _ => None,
     }
 }
@@ -268,8 +278,8 @@ fn clear_exact_consent_prerequisite(
 mod tests {
     use super::{
         column_title, consent_decision, is_radio_backend, radio_source_key, radio_view_origin,
-        CONSENT_DECLINE, CONSENT_DISMISSED, CONSENT_ENABLE, NEARME_SOURCE_KEY,
-        TOP_CLICK_SOURCE_KEY, TOP_VOTE_SOURCE_KEY,
+        CONSENT_DECLINE, CONSENT_DISMISSED, CONSENT_ENABLE, MY_STATIONS_SOURCE_KEY,
+        NEARME_SOURCE_KEY, RADIO_SOURCE_KEYS, TOP_CLICK_SOURCE_KEY, TOP_VOTE_SOURCE_KEY,
     };
     use crate::architecture::ViewOrigin;
 
@@ -279,7 +289,9 @@ mod tests {
             (TOP_CLICK_SOURCE_KEY, "top-clicked"),
             (TOP_VOTE_SOURCE_KEY, "top-voted"),
             (NEARME_SOURCE_KEY, "near-me"),
+            (MY_STATIONS_SOURCE_KEY, "my-stations"),
         ] {
+            assert!(RADIO_SOURCE_KEYS.contains(&key));
             assert!(is_radio_backend(key));
             assert_eq!(
                 radio_view_origin(key),
@@ -292,6 +304,11 @@ mod tests {
         }
         assert!(!is_radio_backend("radio-attacker-defined"));
         assert_eq!(radio_view_origin("radio-attacker-defined"), None);
+        // The GTK key and the adapter's view lane name the same view.
+        assert_eq!(
+            radio_view_origin(MY_STATIONS_SOURCE_KEY),
+            Some(crate::radio::adapter::my_stations_view_origin())
+        );
     }
 
     #[test]

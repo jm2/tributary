@@ -1,6 +1,6 @@
 # Tributary roadmap
 
-Last reviewed: 2026-12-24.
+Last reviewed: 2026-12-27.
 
 This page describes where Tributary is heading. It is a direction, not a release promise.
 **GitHub issues are the source of truth** for scope, acceptance, and state;
@@ -45,18 +45,13 @@ and hardware checks, listed as V5 in [`task.md`](task.md).
    after that: the library must first record which fields came from tags, so a title taken from
    the file name is never scrobbled. The [Last.fm design](lastfm-scrobbling.md) records the
    privacy and consent rules.
-2. **Flathub ([#266]).** The application ID now matches the repository, as Flathub requires. What's
-   left is the submission: a Flathub repository with the manifest and generated Cargo sources,
-   and answers to the review's questions about the drive-access permissions.
-3. **UI refinement ([#29]).** The separator, item-count, and alignment changes are merged; a
-   visual and accessibility sign-off remains ([acceptance-p2.3-c.md](acceptance-p2.3-c.md)).
+2. **Flathub ([#266]).** The application ID matches the repository, the metainfo is ready, and
+   `build-aux/flatpak/make-flathub-manifest.py` writes the submission manifest and Cargo sources
+   for a release tag. What's left is the submission itself and the review; see
+   [flathub.md](flathub.md), which also explains each permission.
 
 ## Waiting for a decision
 
-- **Non-UTF-8 file names ([#258]).** Such files are refused with a notice. Keeping tracks stored
-  by older versions (instead of removing them at the next scan) and indexing these files
-  losslessly would need a schema change.
-- **Android phones over MTP ([#8]).** Copy to Device works with mounted storage only.
 - **Opening several files from the file manager** plays the first valid one; queueing all of them
   needs a product decision.
 
@@ -73,7 +68,8 @@ and hardware checks, listed as V5 in [`task.md`](task.md).
   file becomes a new track.
 - **Playlist formats.** XSPF is the only import and export format; Copy to Device also writes an
   `.m3u8` file next to the copied tracks. Apple Music/iTunes XML, Google Takeout CSV, and M3U are
-  not read, and matching is exact, never fuzzy.
+  not imported, and matching is exact, never fuzzy. (Saved radio stations read a station playlist
+  only to find its stream.)
 - **Backup and restore** needs a product decision on what a consistent snapshot includes.
 - **Apple code signing and notarization** is a distribution decision, not planned feature work.
 
@@ -87,20 +83,20 @@ and hardware checks, listed as V5 in [`task.md`](task.md).
 ## Design documents
 
 Current: [Last.fm scrobbling](lastfm-scrobbling.md), [equalizer](equalizer.md),
+[background playback](background-playback.md),
 [source identity and lifecycle](architecture/source-lifecycle.md),
 [source-scoped playlists](source-scoped-playlists.md),
 [Subsonic playlist sync](subsonic-playlist-sync.md),
 [Rhythmbox migration](rhythmbox-migration.md), [ratings](ratings.md),
-[playback history](playback-history.md), [native paths](native-path-authority-design.md), and the
+[playback history](playback-history.md), [native paths](native-path-authority-design.md),
+[custom radio stations](custom-radio-stations.md),
+[remembered server credentials](server-credentials.md), and the
 [release component policy](release-component-policy.md).
 
 Superseded, kept for background: [offline media](offline-media.md) and the
 [AirPlay sender design](airplay-sender-design.md).
 
-[#8]: https://github.com/jm2/tributary/issues/8
-[#29]: https://github.com/jm2/tributary/issues/29
 [#46]: https://github.com/jm2/tributary/issues/46
 [#50]: https://github.com/jm2/tributary/issues/50
-[#258]: https://github.com/jm2/tributary/issues/258
 [#266]: https://github.com/jm2/tributary/issues/266
 [#336]: https://github.com/jm2/tributary/issues/336

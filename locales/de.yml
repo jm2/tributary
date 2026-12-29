@@ -2,9 +2,9 @@
 app:
   not_playing: "Keine Wiedergabe"
   scanning: "Bibliothek wird durchsucht…"
-  unsupported_file_names_skipped:
-    one: "%{count} Audiodatei übersprungen: Ihr Name ist kein gültiges UTF-8"
-    other: "%{count} Audiodateien übersprungen: Ihre Namen sind kein gültiges UTF-8"
+  unmatched_tracks_kept:
+    one: "%{count} Titel kann nicht abgespielt werden: Eine frühere Version hat seinen Dateinamen ungenau gespeichert. Verlauf und Bewertung bleiben erhalten."
+    other: "%{count} Titel können nicht abgespielt werden: Eine frühere Version hat ihre Dateinamen ungenau gespeichert. Verlauf und Bewertungen bleiben erhalten."
   live: "LIVE"
 
 # ── Header bar ─────────────────────────────────────────────────────
@@ -41,17 +41,39 @@ sidebar:
   top_clicked: "Meistgehört"
   top_voted: "Bestbewertet"
   stations_near_me: "Sender in der Nähe"
+  my_stations: "Meine Sender"
   playlists: "Wiedergabelisten"
   devices: "Geräte"
   usb_device: "USB-Gerät"
   add_server: "Server hinzufügen"
   remove_server: "Server entfernen"
+  forget_password: "Gespeichertes Passwort vergessen"
   disconnect: "Trennen"
   new_playlist_menu: "Neue Wiedergabeliste"
   new_smart_playlist_menu: "Neue intelligente Wiedergabeliste"
   rename: "Umbenennen"
   delete: "Löschen"
   edit_smart_playlist: "Intelligente Wiedergabeliste bearbeiten…"
+
+# ── My Stations (saved internet radio) ────────────────────────────
+radio_stations:
+  add_menu: "Sender hinzufügen…"
+  add_heading: "Sender hinzufügen"
+  edit_heading: "Sender bearbeiten"
+  edit_menu: "Sender bearbeiten…"
+  remove_menu: "Aus „Meine Sender“ entfernen"
+  dialog_body: "Geben Sie eine Stream-Adresse oder die Adresse einer Sender-Wiedergabeliste (.pls, .m3u, .m3u8, .xspf oder .asx) ein."
+  name_placeholder: "Sendername"
+  url_placeholder: "Stream- oder Wiedergabelisten-Adresse"
+  name_invalid: "Geben Sie einen Namen mit höchstens %{count} Zeichen ein."
+  url_invalid: "Geben Sie eine http://- oder https://-Adresse ohne Benutzernamen, Passwort oder #Fragment ein."
+  remove_heading: "Sender entfernen?"
+  remove_body: "„%{name}“ wird aus „Meine Sender“ entfernt. Sie können ihn später wieder hinzufügen."
+  remove_many_heading: "Ausgewählte Sender entfernen?"
+  remove_many_body: "Die ausgewählten Sender werden aus „Meine Sender“ entfernt. Sie können sie später wieder hinzufügen."
+  empty: "Noch keine gespeicherten Sender. Fügen Sie mit der Schaltfläche + neben „Meine Sender“ einen hinzu."
+  save_failed: "Ihre Sender konnten nicht gespeichert werden. Es wurde nichts geändert."
+  limit_reached: "„Meine Sender“ ist voll. Entfernen Sie einen Sender, um einen weiteren hinzuzufügen."
 
 # ── Browser ────────────────────────────────────────────────────────
 browser:
@@ -91,6 +113,11 @@ columns:
   country: "Land"
   state_province: "Bundesland"
 
+# ── Tracklist rows ─────────────────────────────────────────────────
+tracklist:
+  playing: "Wird wiedergegeben"
+  paused: "Pausiert"
+
 # ── Track ratings ─────────────────────────────────────────────
 ratings:
   unrated: "Nicht bewertet"
@@ -116,6 +143,15 @@ preferences:
   devices: "Geräte"
   scan_local_devices_title: "Eingehängte Geräte durchsuchen"
   scan_local_devices_subtitle: "Eingehängte Laufwerke und Freigaben, etwa USB-Laufwerke und Netzwerk-Mounts, auflisten und nach Musik durchsuchen."
+  # Preferences → Background Playback (#436). Linux and Windows say tray;
+  # macOS says menu bar.
+  background_playback: "Wiedergabe im Hintergrund"
+  tray_title: "In der Systemleiste anzeigen"
+  menu_bar_title: "In der Menüleiste anzeigen"
+  tray_subtitle: "Beim Schließen des Fensters spielt Tributary weiter. Über das Symbol in der Systemleiste lässt sich das Fenster wieder anzeigen oder Tributary beenden."
+  menu_bar_subtitle: "Beim Schließen des Fensters spielt Tributary weiter. Über das Symbol in der Menüleiste lässt sich das Fenster wieder anzeigen oder Tributary beenden."
+  tray_unavailable: "Diese Arbeitsumgebung zeigt keine Symbole in der Systemleiste an, daher beendet das Schließen des Fensters Tributary. Unter GNOME fügt die Erweiterung AppIndicator sie hinzu."
+  tray_failed: "Das Symbol konnte nicht angezeigt werden, daher beendet das Schließen des Fensters Tributary."
   chromecast: "Chromecast"
   cast_fixed_port_title: "Festen Port verwenden"
   cast_fixed_port_subtitle: "Chromecast-Geräte holen das Audio über diesen Port ab, sodass eine einzige Firewall-Regel sie zulassen kann. Um eine Änderung während des Streamens anzuwenden, wechseln Sie zu einer anderen Ausgabe und zurück."
@@ -175,6 +211,12 @@ dialogs:
   missing_server_url: "Geben Sie eine gültige Serveradresse ein, zum Beispiel https://music.example.com."
   missing_username: "Geben Sie einen Benutzernamen ein."
   missing_password: "Geben Sie ein Passwort ein."
+  remember_password: "Passwort merken"
+  remember_password_unavailable: "Der Systemschlüsselbund ist nicht verfügbar, daher kann dieses Passwort nicht gespeichert werden."
+  remembered_password_not_saved: "Das Passwort für „%{name}“ konnte nicht im Systemschlüsselbund gespeichert werden."
+  remembered_password_forgotten: "Das gespeicherte Passwort für „%{name}“ wurde entfernt."
+  remembered_password_none: "Für „%{name}“ ist kein Passwort gespeichert."
+  remembered_password_not_removed: "Der Systemschlüsselbund war nicht erreichbar, daher wurde ein eventuell gespeichertes Passwort für „%{name}“ nicht entfernt."
   new_playlist_heading: "Neue Wiedergabeliste"
   playlist_name: "Name der Wiedergabeliste"
   rename_playlist_heading: "Wiedergabeliste umbenennen"
@@ -223,7 +265,6 @@ playlist_io:
   import_success_heading: "XSPF-Wiedergabeliste importiert"
   import_warning_heading: "XSPF-Wiedergabeliste mit Warnungen importiert"
   import_success_body: "„%{name}“ wurde importiert.\n\nZugeordnet: %{matched}\nNicht zugeordnet (beibehalten): %{unmatched}\nFehlgeschlagen (nicht importiert): %{failed}"
-  import_skipped_unsupported_names: "Übersprungen (Dateiname kein gültiges UTF-8): %{count}"
   import_failed_heading: "XSPF-Wiedergabeliste konnte nicht importiert werden"
   import_rollback_body: "%{error}\n\nEs wurden weder die Wiedergabeliste noch Einträge gespeichert; alle Datenbankänderungen wurden rückgängig gemacht."
   import_worker_failed_body: "Der Importprozess wurde beendet, bevor er ein Ergebnis melden konnte: %{error}\n\nEs wurde keine gespeicherte Wiedergabeliste angezeigt."
@@ -665,6 +706,12 @@ rhythmbox_migration:
       automatic_rating_semantics: "Bewertungsregel der automatischen Wiedergabeliste kann nicht exakt dargestellt werden"
       invalid_occurrence: "Eintrag hat keinen verwendbaren lokalen Dateispeicherort"
       unmatched_occurrence: "Eintrag wird als nicht zugeordneter Pfad beibehalten"
+
+# The tray (menu bar on macOS) icon's menu. Labels carry no mnemonics.
+tray:
+  show_window: "Tributary anzeigen"
+  hide_window: "Tributary ausblenden"
+  quit: "Tributary beenden"
 
 # ── Equalizer ──────────────────────────────────────────────────────
 equalizer:

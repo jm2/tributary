@@ -441,6 +441,41 @@ impl QueueItem {
         }
     }
 
+    /// An item of the queue captured from the `source_key` view, for the
+    /// library track (or station) `track_id`.
+    #[cfg(test)]
+    pub(crate) fn listed_for_test(source_key: &str, track_id: &str) -> Self {
+        let view = queue_view(source_key).expect("test source identity");
+        let identity = PlaybackIdentity::new(
+            &view,
+            view.source_id,
+            TrackId::new(track_id.to_string()).expect("test track identity"),
+        );
+        Self {
+            identity,
+            occurrence: 0,
+            row_instance_id: None,
+            source_session_epoch: None,
+            regular_playlist_guard: None,
+            external_session: false,
+            lastfm_source: None,
+            lastfm_profile: None,
+            duration_ms: None,
+            duration_secs: None,
+            uri: if is_library_source(view.source_id) {
+                String::new()
+            } else {
+                format!("https://media.invalid/{track_id}")
+            },
+            title: track_id.to_string(),
+            artist: "Artist".to_string(),
+            album: "Album".to_string(),
+            album_artist: None,
+            track_number: None,
+            cover_art_url: String::new(),
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn external_for_test(source_id: SourceId, session_epoch: u64) -> Self {
         Self {
@@ -1122,6 +1157,23 @@ impl PlaybackSession {
             .queue
             .iter()
             .all(|item| !identity_is_owned_by_source(&item.identity, source_id))
+        {
+            return false;
+        }
+        self.clear();
+        true
+    }
+
+    /// Clear playback only when the queue holds one of `media_keys`.
+    ///
+    /// Removing a saved radio station retires its identity the way removing
+    /// a server retires its source: a queue that still names it would play a
+    /// station the user deleted, so the whole queue is cleared.
+    pub(crate) fn clear_if_media(&mut self, media_keys: &[MediaKey]) -> bool {
+        if self
+            .queue
+            .iter()
+            .all(|item| !media_keys.contains(&item.identity.media_key))
         {
             return false;
         }
@@ -2335,6 +2387,8 @@ pub struct PlaybackContext {
     /// playing row into view on track change so the user doesn't lose
     /// their place when sequential / shuffled playback advances.
     pub column_view: gtk::ColumnView,
+    /// Marks the playing row in the track list.
+    pub playing_row: Rc<super::playing_row::PlayingRow>,
     pub progress: ProgressDisplay,
     pub notices: PlaybackNotices,
 }
@@ -2982,23 +3036,19 @@ fn update_now_playing_ui(
     identity: Option<&PlaybackIdentity>,
     direct_playback_uri: Option<&str>,
 ) {
+    // The now-playing area's tooltip shows both labels in full.
     ctx.title_label.set_label(&item.title);
-    ctx.title_label.set_tooltip_text(Some(&item.title));
     let artist_album = format!("{} \u{2014} {}", item.artist, item.album);
     ctx.artist_label.set_label(&artist_album);
-    ctx.artist_label.set_tooltip_text(Some(&artist_album));
     // Start from the catalogue duration until the output reports its own, so
     // neither the labels nor a scrubber drag use the previous item's timeline.
     ctx.progress.show(0, item.duration_ms);
 
-    // Scroll only when the queue's source and item are present in the current
-    // view. Navigation still works when the user is viewing another source or
-    // has filtered the playing item out. Scrolling leaves the selection and
-    // keyboard focus alone: they belong to the user.
-    let active_source_key = ctx.active_source_key.borrow().clone();
-    if let Some(position) =
-        visible_queue_item_position(&ctx.model, &active_source_key, item, identity)
-    {
+    // Mark the row and scroll to it only when the queue's source and item are
+    // present in the current view. Navigation still works when the user is
+    // viewing another source or has filtered the playing item out. Scrolling
+    // leaves the selection and keyboard focus alone: they belong to the user.
+    if let Some(position) = ctx.playing_row.track_changed() {
         ctx.column_view
             .scroll_to(position, None, gtk::ListScrollFlags::NONE, None);
     }
@@ -3078,6 +3128,21 @@ fn visible_queue_item_position(
     )
 }
 
+/// Where the queue's current item sits in the track list, when the list shows
+/// the queue's source and the item hasn't been filtered out of it.
+///
+/// Jump to Playing Track, the scroll on each track change, and the
+/// playing-row marker all find the playing row here.
+pub(super) fn playing_row_position(
+    session: &RefCell<PlaybackSession>,
+    model: &impl IsA<gtk::gio::ListModel>,
+    active_source_key: &str,
+) -> Option<u32> {
+    let session = session.borrow();
+    let item = session.current()?;
+    visible_queue_item_position(model, active_source_key, item, Some(&item.identity))
+}
+
 /// Scroll the track list to the playing track, then select and focus it.
 /// Unlike the scroll on each track change, this is the user asking to land on
 /// the row, so it takes the selection. Returns `false`, changing nothing,
@@ -3088,18 +3153,7 @@ pub fn jump_to_playing(
     active_source_key: &RefCell<String>,
     column_view: &gtk::ColumnView,
 ) -> bool {
-    let position = {
-        let session = session.borrow();
-        session.current().and_then(|item| {
-            visible_queue_item_position(
-                model,
-                &active_source_key.borrow(),
-                item,
-                Some(&item.identity),
-            )
-        })
-    };
-    let Some(position) = position else {
+    let Some(position) = playing_row_position(session, model, &active_source_key.borrow()) else {
         return false;
     };
     column_view.scroll_to(
@@ -3660,35 +3714,7 @@ mod tests {
     }
 
     fn item(source: &str, id: &str) -> QueueItem {
-        let view = queue_view(source).expect("test source identity");
-        let identity = PlaybackIdentity::new(
-            &view,
-            view.source_id,
-            TrackId::new(id.to_string()).expect("test track identity"),
-        );
-        QueueItem {
-            identity,
-            occurrence: 0,
-            row_instance_id: None,
-            source_session_epoch: None,
-            regular_playlist_guard: None,
-            external_session: false,
-            lastfm_source: None,
-            lastfm_profile: None,
-            duration_ms: None,
-            duration_secs: None,
-            uri: if is_library_source(view.source_id) {
-                String::new()
-            } else {
-                format!("https://media.invalid/{id}")
-            },
-            title: id.to_string(),
-            artist: "Artist".to_string(),
-            album: "Album".to_string(),
-            album_artist: None,
-            track_number: None,
-            cover_art_url: String::new(),
-        }
+        QueueItem::listed_for_test(source, id)
     }
 
     fn history_item(source: &str, id: &str, duration_ms: Option<u64>) -> QueueItem {
@@ -4697,7 +4723,7 @@ mod tests {
             composer: None,
             genre: Some("Remote genre".to_string()),
             year: Some(2026),
-            file_path: Some("/private/must-not-cross.flac".to_string()),
+            file_path: Some("/private/must-not-cross.flac".into()),
             stream_url: Some(
                 url::Url::parse("https://secret.invalid/audio?token=private")
                     .expect("fixture stream URL"),
@@ -5640,6 +5666,33 @@ mod tests {
         assert!(!session.clear_if_source("radio-topvote"));
         assert!(session.clear_if_source(&SourceId::radio_browser().to_string()));
         assert!(queue_view("radio-attacker-defined").is_none());
+    }
+
+    #[test]
+    fn removing_a_saved_station_clears_only_a_queue_that_names_it() {
+        let mut session = PlaybackSession::default();
+        assert!(session.replace_queue(
+            vec![
+                item("radio-mystations", "custom-station:one"),
+                item("radio-mystations", "custom-station:two"),
+            ],
+            0
+        ));
+        assert_eq!(
+            session.current_identity().expect("identity").view_origin,
+            Some(ViewOrigin::Radio("my-stations".to_string()))
+        );
+        let key = |track: &str| {
+            MediaKey::new(
+                SourceId::radio_browser(),
+                TrackId::remote(track).expect("track ID"),
+            )
+        };
+        assert!(!session.clear_if_media(&[key("custom-station:other")]));
+        assert!(!session.clear_if_media(&[]));
+        assert!(session.current().is_some());
+        assert!(session.clear_if_media(&[key("custom-station:other"), key("custom-station:two")]));
+        assert!(session.current().is_none());
     }
 
     #[test]

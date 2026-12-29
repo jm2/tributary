@@ -27,8 +27,16 @@ pub struct Model {
     pub match_artist: String,
     pub match_album: String,
     pub match_duration_secs: Option<i32>,
-    /// Exact source path retained from an imported playlist, when provided.
+    /// Display text of the source path retained from an imported playlist,
+    /// when provided. Exact only when it holds no U+FFFD
+    /// (`crate::local::native_path::display_text_is_exact`); a lossy
+    /// rendering is kept for display and never used as path evidence.
     pub match_file_path: Option<String>,
+    /// The exact native path key (`crate::local::native_path::encode`) of an
+    /// unresolved imported local entry's location (#258). Reconciliation
+    /// tries it first. `None` once the entry is linked, and for remote
+    /// entries and entries without a location.
+    pub match_native_path: Option<Vec<u8>>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

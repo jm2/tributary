@@ -30,7 +30,9 @@ pub struct ImportedTrack {
     pub title: String,
     pub artist: String,
     pub album: String,
-    pub file_path: String,
+    /// The exact local path the entry names, if any. A name that is not
+    /// valid UTF-8 keeps its bytes (#258).
+    pub file_path: Option<PathBuf>,
     pub duration_secs: Option<u64>,
 }
 
@@ -110,9 +112,12 @@ pub fn serialize_xspf(tracks: &[track::Model]) -> anyhow::Result<Vec<u8>> {
     for t in tracks {
         writeln!(document, "    <track>")?;
 
-        // Location: file URI with XML escaping
-        let location = xml_escape(&file_path_to_uri(&t.file_path))?;
-        writeln!(document, "      <location>{location}</location>")?;
+        // Location: the exact native path as a `file://` URI. A track whose
+        // file could not be identified exactly (#258) has no location, so
+        // the export never names a file it might not be.
+        if let Some(uri) = t.native_file_path().as_deref().and_then(file_path_to_uri) {
+            writeln!(document, "      <location>{}</location>", xml_escape(&uri)?)?;
+        }
 
         if !t.title.is_empty() {
             writeln!(document, "      <title>{}</title>", xml_escape(&t.title)?)?;
@@ -173,10 +178,8 @@ pub fn serialize_xspf(tracks: &[track::Model]) -> anyhow::Result<Vec<u8>> {
 /// Rating-like `<meta>` or extension content is intentionally inert and can
 /// never overwrite Tributary's app-owned library rating.
 ///
-/// An entry whose only local location names a file that is not valid UTF-8
-/// is skipped and counted: the library refuses such names, so that location
-/// can never identify a library track, and a lossy rendering of it could
-/// match the wrong one.
+/// A `file://` location decodes to its exact native path, so a percent-encoded
+/// name that is not valid UTF-8 identifies its library track losslessly.
 #[cfg_attr(target_os = "android", allow(dead_code))]
 pub fn import_xspf(path: &Path) -> anyhow::Result<XspfImport> {
     read(fs::File::open(path)?, path, Some(path))
@@ -205,7 +208,6 @@ fn read(file: impl Read, path: &Path, base: Option<&Path>) -> anyhow::Result<Xsp
     info!(
         path = %path.display(),
         tracks = imported.tracks.len(),
-        unsupported_names = imported.unsupported_names,
         "XSPF playlist imported"
     );
     Ok(imported)
@@ -215,18 +217,11 @@ fn read(file: impl Read, path: &Path, base: Option<&Path>) -> anyhow::Result<Xsp
 #[derive(Debug, Default)]
 pub struct XspfImport {
     pub tracks: Vec<ImportedTrack>,
-    /// Entries skipped because their only local location names a file that
-    /// is not valid UTF-8.
-    pub unsupported_names: usize,
 }
 
 impl XspfImport {
     fn finish_track(&mut self, state: XspfTrackState) {
-        if state.unsupported_location && state.track.file_path.is_empty() {
-            self.unsupported_names += 1;
-        } else {
-            self.tracks.push(state.track);
-        }
+        self.tracks.push(state.track);
     }
 }
 
@@ -234,8 +229,6 @@ impl XspfImport {
 #[derive(Debug)]
 struct XspfTrackState {
     track: ImportedTrack,
-    /// A `<location>` named a local file whose name is not valid UTF-8.
-    unsupported_location: bool,
 }
 
 const XSPF_NAMESPACE: &[u8] = b"http://xspf.org/ns/0/";
@@ -267,7 +260,7 @@ fn empty_imported_track() -> ImportedTrack {
         title: String::new(),
         artist: String::new(),
         album: String::new(),
-        file_path: String::new(),
+        file_path: None,
         duration_secs: None,
     }
 }
@@ -578,7 +571,6 @@ fn classify_xspf_node(
             }
             *current_track = Some(XspfTrackState {
                 track: empty_imported_track(),
-                unsupported_location: false,
             });
             Ok(XspfNode::Track)
         }
@@ -647,12 +639,8 @@ fn resolve_xml_reference(reference: &quick_xml::events::BytesRef<'_>) -> anyhow:
 fn apply_xspf_field(state: &mut XspfTrackState, field: XspfField, value: &str, base: Option<&Url>) {
     let track = &mut state.track;
     match field {
-        XspfField::Location if track.file_path.is_empty() => {
-            match uri_to_file_path(value.trim(), base) {
-                XspfLocation::Local(file_path) => track.file_path = file_path,
-                XspfLocation::UnsupportedName => state.unsupported_location = true,
-                XspfLocation::NotLocal => {}
-            }
+        XspfField::Location if track.file_path.is_none() => {
+            track.file_path = uri_to_file_path(value.trim(), base);
         }
         XspfField::Location => {}
         XspfField::Title => track.title = value.to_string(),
@@ -682,8 +670,12 @@ pub(super) const IMPORT_DURATION_TOLERANCE_SECS: u64 = 5;
 /// many playlist entries does not repeatedly scan and normalize the complete
 /// library. The index borrows the snapshot, ensuring every lookup observes the
 /// same track models.
+///
+/// A track whose file could not be identified exactly (#258) is left out:
+/// it cannot play, so binding a new entry to it would only hide a match the
+/// re-indexed file could give.
 pub(super) struct ImportedTrackMatchIndex<'a> {
-    by_path: HashMap<&'a str, &'a track::Model>,
+    by_path: HashMap<PathBuf, &'a track::Model>,
     by_metadata: HashMap<(String, String), Vec<IndexedTrack<'a>>>,
 }
 
@@ -699,10 +691,13 @@ impl<'a> ImportedTrackMatchIndex<'a> {
         let mut by_metadata: HashMap<(String, String), Vec<IndexedTrack<'a>>> = HashMap::new();
 
         for model in tracks {
-            // `tracks.file_path` is unique in the schema. Retaining the first
-            // value also keeps lookup deterministic if a malformed snapshot
-            // somehow violates that invariant.
-            by_path.entry(model.file_path.as_str()).or_insert(model);
+            let Some(path) = model.native_file_path() else {
+                continue;
+            };
+            // `tracks.native_path` is unique in the schema. Retaining the
+            // first value also keeps lookup deterministic if a malformed
+            // snapshot somehow violates that invariant.
+            by_path.entry(path).or_insert(model);
 
             let title = normalized_metadata(&model.title);
             let artist = normalized_metadata(&model.artist_name);
@@ -731,8 +726,8 @@ impl<'a> ImportedTrackMatchIndex<'a> {
     /// Match one imported entry using exact path first, followed by the
     /// deterministic normalized-metadata and duration rules.
     pub(super) fn find(&self, imported: &ImportedTrack) -> Option<&'a track::Model> {
-        if !imported.file_path.is_empty() {
-            if let Some(exact_path) = self.by_path.get(imported.file_path.as_str()) {
+        if let Some(path) = &imported.file_path {
+            if let Some(exact_path) = self.by_path.get(path) {
                 return Some(*exact_path);
             }
         }
@@ -782,7 +777,10 @@ impl<'a> ImportedTrackMatchIndex<'a> {
     /// duration gates of [`Self::find`] for `imported`, ignoring uniqueness.
     /// `false` proves no track in this index can be the entry's match.
     pub(super) fn has_candidate(&self, imported: &ImportedTrack) -> bool {
-        if !imported.file_path.is_empty() && self.by_path.contains_key(imported.file_path.as_str())
+        if imported
+            .file_path
+            .as_ref()
+            .is_some_and(|path| self.by_path.contains_key(path))
         {
             return true;
         }
@@ -858,26 +856,13 @@ fn exactly_one<T>(mut values: impl Iterator<Item = T>) -> Option<T> {
     values.next().is_none().then_some(value)
 }
 
-/// Convert a filesystem path to a `file://` URI.
+/// Convert an exact native path to a `file://` URI.
 ///
-/// Uses `Url::from_file_path`, which percent-encodes reserved/space
-/// characters and handles the Windows drive-letter form, producing a
-/// conformant URI. Falls back to manual construction only for the rare
-/// relative path (`from_file_path` requires an absolute path).
-fn file_path_to_uri(path: &str) -> String {
-    Url::from_file_path(path).map_or_else(
-        |()| {
-            // Relative path: best-effort manual encoding (preserves the
-            // previous behaviour for non-absolute inputs).
-            let normalized = path.replace('\\', "/");
-            if normalized.starts_with('/') {
-                format!("file://{normalized}")
-            } else {
-                format!("file:///{normalized}")
-            }
-        },
-        |url| url.to_string(),
-    )
+/// `Url::from_file_path` percent-encodes reserved characters and every byte
+/// of a name that is not valid UTF-8, and handles the Windows drive-letter
+/// form, so the URI is plain ASCII and decodes back to the same path.
+fn file_path_to_uri(path: &Path) -> Option<String> {
+    Url::from_file_path(path).ok().map(|url| url.to_string())
 }
 
 /// The playlist file's own URI: the base relative `<location>` references
@@ -888,47 +873,29 @@ fn playlist_base_url(playlist_path: &Path) -> Option<Url> {
         .and_then(|path| Url::from_file_path(path).ok())
 }
 
-/// What an XSPF `<location>` names.
-#[derive(Debug)]
-enum XspfLocation {
-    /// A local file path, exactly as text.
-    Local(String),
-    /// A local file whose name is not valid UTF-8, which the library never
-    /// indexes.
-    UnsupportedName,
-    /// Anything that is not a local file.
-    NotLocal,
-}
-
-/// Convert a `<location>` URI reference to a filesystem path.
+/// Convert a `<location>` URI reference to an exact native path.
 ///
 /// A relative reference resolves against `base`, the playlist file's URI.
-/// `Url::to_file_path` percent-decodes the result. Non-`file`, malformed, and
+/// `Url::to_file_path` percent-decodes the result into native bytes, so a
+/// name that is not valid UTF-8 survives exactly. Non-`file`, malformed, and
 /// non-local inputs deliberately yield no path so a web URL can never be
-/// retained as a local-library identity. A path that decodes to a name that is
-/// not valid UTF-8 is reported as such, never rendered lossily into a path
-/// another file could own.
-fn uri_to_file_path(uri: &str, base: Option<&Url>) -> XspfLocation {
+/// retained as a local-library identity, and so does any path the library
+/// could not store exactly (a NUL, a `..` component, an absurd length): the
+/// location is only ever a key to match library tracks by, never opened.
+fn uri_to_file_path(uri: &str, base: Option<&Url>) -> Option<PathBuf> {
     // An empty reference would resolve to the playlist file itself.
     if uri.is_empty() {
-        return XspfLocation::NotLocal;
+        return None;
     }
-    let Ok(url) = base.map_or_else(|| Url::parse(uri), |base| base.join(uri)) else {
-        return XspfLocation::NotLocal;
-    };
-    if url.scheme() != "file" {
-        return XspfLocation::NotLocal;
+    let url = base
+        .map_or_else(|| Url::parse(uri), |base| base.join(uri))
+        .ok()?;
+    if url.scheme() != "file" || url.query().is_some() || url.fragment().is_some() {
+        return None;
     }
-    if url.query().is_some() || url.fragment().is_some() {
-        return XspfLocation::NotLocal;
-    }
-    match url.to_file_path() {
-        Ok(path) => path
-            .into_os_string()
-            .into_string()
-            .map_or(XspfLocation::UnsupportedName, XspfLocation::Local),
-        Err(()) => XspfLocation::NotLocal,
-    }
+    let path = url.to_file_path().ok()?;
+    super::native_path::encode(&path).ok()?;
+    Some(path)
 }
 
 fn validate_xml_10_text(value: &str) -> anyhow::Result<()> {
@@ -975,9 +942,11 @@ mod tests {
         album: &str,
         duration_secs: Option<i64>,
     ) -> track::Model {
+        let path = fixture_text(path);
         track::Model {
             id: id.to_string(),
-            file_path: path.to_string(),
+            native_path: crate::local::native_path::encode_exact_display_text(&path),
+            file_path: path,
             title: title.to_string(),
             artist_name: artist.to_string(),
             album_artist_name: None,
@@ -1011,8 +980,17 @@ mod tests {
             title: title.to_string(),
             artist: artist.to_string(),
             album: album.to_string(),
-            file_path: path.to_string(),
+            file_path: (!path.is_empty()).then(|| PathBuf::from(fixture_text(path))),
             duration_secs,
+        }
+    }
+
+    /// An absolute fixture path, written Unix-style, in this platform's form.
+    fn fixture_text(path: &str) -> String {
+        if path.starts_with('/') {
+            crate::local::native_path::fixture_path(path)
+        } else {
+            path.to_owned()
         }
     }
 
@@ -1074,13 +1052,16 @@ mod tests {
         assert_eq!(tracks[0].title, "one\rtwo");
     }
 
-    /// A location that decodes to a name that is not valid UTF-8 is never
-    /// rendered lossily: its entry is skipped and counted, while a literal
-    /// U+FFFD name, a metadata-only entry, and an entry with a later usable
-    /// location all import normally.
+    /// A location decodes to its exact native bytes (#258): a name that is
+    /// not valid UTF-8 keeps them, a literal U+FFFD name stays distinct from
+    /// it, and a percent-encoded NUL or a path the library could not store
+    /// names no file. The first usable location wins.
     #[cfg(unix)]
     #[test]
-    fn a_location_that_is_not_utf8_skips_its_entry_with_a_count() {
+    fn a_location_that_is_not_utf8_decodes_to_its_exact_bytes() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+
         let imported = super::parse_xspf(
             concat!(
                 "<playlist version='1' xmlns='http://xspf.org/ns/0/'>",
@@ -1088,22 +1069,112 @@ mod tests {
                 "<track><location>file:///music/a%FF.flac</location><title>Bytes</title></track>",
                 "<track><location>file:///music/a%EF%BF%BD.flac</location></track>",
                 "<track><title>Metadata only</title></track>",
-                "<track><location>file:///music/b%FE.flac</location>",
-                "<location>file:///music/b.flac</location></track>",
+                "<track><location>file:///music/nul%00.flac</location>",
+                "<location>file:///music/b%FE.flac</location></track>",
                 "</trackList></playlist>"
             ),
             None,
         )
         .expect("parse XSPF");
 
-        assert_eq!(imported.unsupported_names, 1);
-        let paths: Vec<&str> = imported
+        let paths: Vec<Option<&Path>> = imported
             .tracks
             .iter()
-            .map(|track| track.file_path.as_str())
+            .map(|track| track.file_path.as_deref())
             .collect();
-        assert_eq!(paths, vec!["/music/a\u{FFFD}.flac", "", "/music/b.flac"]);
-        assert_eq!(imported.tracks[1].title, "Metadata only");
+        assert_eq!(
+            paths,
+            vec![
+                Some(Path::new(OsStr::from_bytes(b"/music/a\xff.flac"))),
+                Some(Path::new("/music/a\u{FFFD}.flac")),
+                None,
+                Some(Path::new(OsStr::from_bytes(b"/music/b\xfe.flac"))),
+            ]
+        );
+        assert_eq!(imported.tracks[0].title, "Bytes");
+        assert_eq!(imported.tracks[2].title, "Metadata only");
+    }
+
+    /// Export then import of names that render to the same text keeps every
+    /// path exact and distinct, so each entry finds its own library track.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn non_utf8_locations_round_trip_losslessly() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+
+        let first = Path::new(OsStr::from_bytes(b"/music/a\xff b&c.flac"));
+        let second = Path::new(OsStr::from_bytes(b"/music/a\xfe b&c.flac"));
+        let literal = Path::new("/music/a\u{FFFD} b&c.flac");
+        let mut tracks = Vec::new();
+        for (id, path) in [("first", first), ("second", second), ("literal", literal)] {
+            let mut track = library_track(id, "", id, "Artist", "Album", Some(60));
+            track.file_path = crate::local::native_path::display_text(path);
+            track.native_path = Some(crate::local::native_path::encode(path).unwrap());
+            tracks.push(track);
+        }
+        // A track whose file could not be identified exactly exports its
+        // metadata without a location.
+        let mut unproven = library_track(
+            "unproven",
+            "/music/a\u{FFFD} b&c.flac",
+            "Lost",
+            "Artist",
+            "Album",
+            None,
+        );
+        unproven.native_path = None;
+        tracks.push(unproven);
+
+        let document = String::from_utf8(serialize_xspf(&tracks).unwrap()).unwrap();
+        assert!(
+            document.is_ascii(),
+            "every location is percent-encoded: {document}"
+        );
+        assert_eq!(document.matches("<location>").count(), 3);
+        assert!(document.contains("a%FF%20b&amp;c.flac"), "{document}");
+        let imported = parse_xspf(&document, None)
+            .expect("parse the export")
+            .tracks;
+
+        let paths: Vec<Option<&Path>> = imported
+            .iter()
+            .map(|track| track.file_path.as_deref())
+            .collect();
+        assert_eq!(paths, vec![Some(first), Some(second), Some(literal), None]);
+        let index = super::ImportedTrackMatchIndex::new(&tracks);
+        let matched: Vec<Option<&str>> = imported
+            .iter()
+            .take(3)
+            .map(|entry| index.find(entry).map(|track| track.id.as_str()))
+            .collect();
+        assert_eq!(
+            matched,
+            vec![Some("first"), Some("second"), Some("literal")]
+        );
+    }
+
+    /// A track whose file could not be identified exactly is never a match:
+    /// not by its display text, and not by metadata.
+    #[test]
+    fn an_unproven_track_is_never_matched() {
+        let mut unproven = library_track(
+            "unproven",
+            "/music/a\u{FFFD}.flac",
+            "Song",
+            "Artist",
+            "Album",
+            None,
+        );
+        unproven.native_path = None;
+        let tracks = vec![unproven];
+        let index = super::ImportedTrackMatchIndex::new(&tracks);
+        let by_text = imported_track("/music/a\u{FFFD}.flac", "", "", "", None);
+        let by_metadata = imported_track("", "Song", "Artist", "Album", None);
+
+        assert!(index.find(&by_text).is_none());
+        assert!(index.find(&by_metadata).is_none());
+        assert!(!index.has_candidate(&by_metadata));
     }
 
     #[test]
@@ -1246,12 +1317,16 @@ mod tests {
         .expect("parse location variants");
 
         assert_eq!(tracks.len(), 4);
-        assert!(tracks[0].file_path.is_empty());
-        assert!(tracks[1].file_path.is_empty());
-        assert!(!tracks[2].file_path.is_empty());
-        assert!(!tracks[2].file_path.starts_with("file:"));
-        assert!(!tracks[2].file_path.contains("Other.flac"));
-        assert!(tracks[3].file_path.is_empty());
+        assert!(tracks[0].file_path.is_none());
+        assert!(tracks[1].file_path.is_none());
+        let local = tracks[2]
+            .file_path
+            .as_deref()
+            .expect("a local path")
+            .to_string_lossy();
+        assert!(!local.starts_with("file:"));
+        assert!(!local.contains("Other.flac"));
+        assert!(tracks[3].file_path.is_none());
     }
 
     #[test]
@@ -1272,28 +1347,30 @@ mod tests {
         fs::write(&playlist, document).expect("write XSPF fixture");
 
         let imported = import_xspf(&playlist).expect("parse relative locations");
-        assert_eq!(imported.unsupported_names, 0);
         let tracks = imported.tracks;
 
         assert_eq!(tracks.len(), 5);
-        assert_eq!(Path::new(&tracks[0].file_path), lists.join("Song.flac"));
         assert_eq!(
-            Path::new(&tracks[1].file_path),
+            tracks[0].file_path.as_deref().expect("a local path"),
+            lists.join("Song.flac")
+        );
+        assert_eq!(
+            tracks[1].file_path.as_deref().expect("a local path"),
             lists.join("sub").join("My Song.flac")
         );
         assert_eq!(
-            Path::new(&tracks[2].file_path),
+            tracks[2].file_path.as_deref().expect("a local path"),
             directory.path().join("Up One.flac")
         );
-        assert!(tracks[3].file_path.is_empty());
-        assert!(tracks[4].file_path.is_empty());
+        assert!(tracks[3].file_path.is_none());
+        assert!(tracks[4].file_path.is_none());
 
         // Without a playlist file there is no base to resolve against.
         let unanchored = parse_xspf(document, None).expect("parse without a base");
         assert!(unanchored
             .tracks
             .iter()
-            .all(|track| track.file_path.is_empty()));
+            .all(|track| track.file_path.is_none()));
     }
 
     #[test]
@@ -1315,8 +1392,11 @@ mod tests {
             read_xspf(document.as_bytes(), Path::new("Mix.xspf")).expect("parse a named playlist");
         let tracks = imported.tracks;
         assert_eq!(tracks.len(), 2);
-        assert!(tracks[0].file_path.is_empty());
-        assert_eq!(Path::new(&tracks[1].file_path), Path::new(path));
+        assert!(tracks[0].file_path.is_none());
+        assert_eq!(
+            tracks[1].file_path.as_deref().expect("a local path"),
+            Path::new(path)
+        );
     }
 
     #[test]
@@ -1584,7 +1664,10 @@ mod tests {
             .tracks;
 
         assert_eq!(imported.len(), 1);
-        assert_eq!(imported[0].file_path, source_path);
+        assert_eq!(
+            imported[0].file_path.as_deref(),
+            Some(Path::new(source_path.as_ref()))
+        );
         assert_eq!(imported[0].title, "Tom & <Jerry>");
         assert_eq!(imported[0].artist, "A 'Creator'");
         assert_eq!(imported[0].album, "An \"Album\"");
@@ -1617,7 +1700,10 @@ mod tests {
             .expect("read replaced XSPF export")
             .tracks;
         assert_eq!(imported.len(), 1);
-        assert_eq!(imported[0].file_path, track_path);
+        assert_eq!(
+            imported[0].file_path.as_deref(),
+            Some(Path::new(&track_path))
+        );
         assert_eq!(imported[0].title, "Song");
         assert_eq!(imported[0].duration_secs, None);
         assert!(temporary_artifacts(directory.path(), &destination).is_empty());

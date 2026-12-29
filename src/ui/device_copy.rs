@@ -176,7 +176,11 @@ pub fn copy_playlist(
     start(feedback, destination, Some(playlist_name), async move {
         match load_playlist(&playlist_id).await {
             Ok(Some((tracks, others))) => {
-                Some((tracks.into_iter().map(model_source).collect(), others))
+                let listed = tracks.len();
+                let sources: Vec<CopySource> =
+                    tracks.into_iter().filter_map(model_source).collect();
+                let unidentified = listed - sources.len();
+                Some((sources, others + unidentified))
             }
             Ok(None) => None,
             Err(error) => {
@@ -203,9 +207,12 @@ async fn load_playlist(
     }
 }
 
-fn model_source(track: crate::db::entities::track::Model) -> CopySource {
-    CopySource {
-        path: PathBuf::from(track.file_path),
+/// The copy source for one library track: its exact native path. A track
+/// whose file could not be identified exactly (#258) has none and is counted
+/// as unavailable, never copied from its display text.
+fn model_source(track: crate::db::entities::track::Model) -> Option<CopySource> {
+    Some(CopySource {
+        path: track.native_file_path()?,
         album_artist: track.album_artist_name.unwrap_or_default(),
         artist: track.artist_name,
         album: track.album_title,
@@ -214,7 +221,7 @@ fn model_source(track: crate::db::entities::track::Model) -> CopySource {
             .track_number
             .and_then(|number| u32::try_from(number).ok())
             .unwrap_or(0),
-    }
+    })
 }
 
 enum CopyEvent {

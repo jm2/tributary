@@ -3,8 +3,9 @@
 //! 14 resizable, sortable columns backed by `gio::ListStore<TrackObject>`
 //! wrapped in a `gtk::SortListModel` for click-to-sort column headers.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use gtk::gio;
@@ -407,7 +408,7 @@ impl ServerPlaylistStatusShell {
 /// Build the tracklist view.
 ///
 /// Returns `(outer_box, track_store, status_label, column_view, sort_model,
-/// server_playlist_status_shell)`.
+/// server_playlist_status_shell, column_widths)`.
 /// The caller uses `track_store` for mutation (add/remove) and `sort_model`
 /// for position lookups (playback, next/prev) since positions in the
 /// ColumnView correspond to the sorted order, not the raw store order.
@@ -421,6 +422,7 @@ pub(super) fn build_tracklist(
     gtk::ColumnView,
     gtk::SortListModel,
     ServerPlaylistStatusShell,
+    ColumnWidths,
 ) {
     let store = gio::ListStore::new::<TrackObject>();
     for t in initial_tracks {
@@ -440,6 +442,11 @@ pub(super) fn build_tracklist(
         .hexpand(true)
         .vexpand(true)
         .build();
+
+    // The playing row's marker leads every row, and its state is described
+    // to assistive technology on the row itself (#434).
+    super::playing_row::add_marker_column(&column_view);
+    super::playing_row::describe_playing_row(&column_view);
 
     // ── Define columns (stable ID, display getter + sort key) ───────
     // Each ID is one of `preferences::ALL_COLUMNS`; the title is derived
@@ -573,7 +580,6 @@ pub(super) fn build_tracklist(
             .build();
         column_view.append_column(&sentinel);
     }
-    follow_expanding_column(&column_view);
 
     // Connect the ColumnView's composite sorter to the SortListModel
     // so that clicking headers actually re-orders the rows.
@@ -631,6 +637,7 @@ pub(super) fn build_tracklist(
         .vexpand(true)
         .hexpand(true)
         .build();
+    let column_widths = ColumnWidths::new(&column_view, &scrolled);
 
     // ── Status bar ───────────────────────────────────────────────────
     let server_playlist_status_shell = ServerPlaylistStatusShell::new(&column_view);
@@ -664,6 +671,7 @@ pub(super) fn build_tracklist(
         column_view,
         sort_model,
         server_playlist_status_shell,
+        column_widths,
     )
 }
 
@@ -708,22 +716,356 @@ fn status_text(count: usize, total_secs: u64, locale: &str) -> String {
 /// visible one expands, so the rows always reach the view's right edge.
 const EXPANDING_COLUMN_PRIORITY: [&str; 5] = ["Title", "Album", "Artist", "Composer", "Genre"];
 
-/// Keep exactly one visible column expanding as columns are shown and
-/// hidden (by Preferences, radio mode, or a restored configuration).
-fn follow_expanding_column(column_view: &gtk::ColumnView) {
-    let columns = column_view.columns();
-    for column in columns
-        .iter::<gtk::ColumnViewColumn>()
-        .filter_map(Result::ok)
-    {
-        let view = column_view.downgrade();
-        column.connect_visible_notify(move |_| {
-            if let Some(view) = view.upgrade() {
-                update_expanding_column(&view);
+/// The track list's column widths: the ones the user drags, which are
+/// saved, the ones saved earlier, and which column takes the spare width.
+///
+/// GTK's resize gesture sets a dragged column's `fixed-width` without any
+/// other signal, so every change this type doesn't make itself (see
+/// [`quietly`](Self::quietly)) is taken as the user's.
+///
+/// The expanding column (see [`update_expanding_column`]) gives or takes
+/// whatever a drag changes, so dragging a column after it would leave the
+/// dragged edge where it was and move the columns before it instead. A drag
+/// there, or of the expanding column itself, freezes the expanding column
+/// at the width it has and lets the last visible column take the spare
+/// width: only the dragged edge and the columns after it move, and the
+/// rows still reach the right edge. The usual expansion comes back when the
+/// view's width changes, or a column is shown, hidden, or moved.
+#[derive(Clone)]
+pub struct ColumnWidths(Rc<WidthsState>);
+
+struct WidthsState {
+    view: gtk::glib::WeakRef<gtk::ColumnView>,
+    /// Each column's width as built, by ID.
+    defaults: Vec<(String, i32)>,
+    /// Each column's width as last set, by ID, to tell how wide a column
+    /// was before a drag changed it.
+    seen: RefCell<HashMap<String, i32>>,
+    frozen: RefCell<Option<Frozen>>,
+    /// Set while this type sets widths itself.
+    writing: Cell<bool>,
+    /// Set while the narrowest window shows two-line rows, whose widths are
+    /// that layout's own and aren't saved.
+    compact: Cell<bool>,
+    /// Whether the radio views' widths are the ones shown.
+    radio: Cell<bool>,
+    store: std::cell::OnceCell<WidthStore>,
+    /// The view's width as last laid out.
+    page_width: Cell<f64>,
+}
+
+/// The expanding column while a drag has frozen it.
+struct Frozen {
+    column: gtk::glib::WeakRef<gtk::ColumnViewColumn>,
+    /// The width to give it back: its own, or the one the user dragged.
+    width: i32,
+}
+
+/// Where dragged widths are saved, and which views' widths are shown.
+struct WidthStore {
+    config: Rc<RefCell<super::preferences::AppConfig>>,
+    saves: super::preferences::ConfigSaveQueue,
+    /// Whether a radio view is showing, or `None` when that can't be told
+    /// right now.
+    radio_active: Rc<dyn Fn() -> Option<bool>>,
+}
+
+impl ColumnWidths {
+    /// Follow `column_view`'s columns, which carry their built widths, and
+    /// the width of the view in `scrolled`.
+    fn new(column_view: &gtk::ColumnView, scrolled: &gtk::ScrolledWindow) -> Self {
+        let defaults: Vec<(String, i32)> = identified_columns(column_view)
+            .into_iter()
+            .map(|(id, column)| (id, column.fixed_width()))
+            .collect();
+        let this = Self(Rc::new(WidthsState {
+            view: column_view.downgrade(),
+            seen: RefCell::new(defaults.iter().cloned().collect()),
+            defaults,
+            frozen: RefCell::default(),
+            writing: Cell::new(false),
+            compact: Cell::new(false),
+            radio: Cell::new(false),
+            store: std::cell::OnceCell::new(),
+            page_width: Cell::new(0.0),
+        }));
+        for (_, column) in identified_columns(column_view) {
+            let widths = this.clone();
+            column.connect_fixed_width_notify(move |column| widths.width_changed(column));
+            // Keep exactly one visible column expanding as columns are
+            // shown and hidden (by Preferences, radio mode, or a restored
+            // configuration).
+            let widths = this.clone();
+            column.connect_visible_notify(move |_| widths.expand_as_usual());
+            // `radio::apply_radio_columns` retitles Artist and Album at
+            // every switch between the radio views and the music ones.
+            let widths = this.clone();
+            column.connect_title_notify(move |_| widths.follow_views());
+        }
+        let widths = this.clone();
+        column_view
+            .columns()
+            .connect_items_changed(move |_, _, _, _| widths.expand_as_usual());
+        let weak = Rc::downgrade(&this.0);
+        scrolled
+            .hadjustment()
+            .connect_page_size_notify(move |adjustment| {
+                let Some(state) = weak.upgrade() else {
+                    return;
+                };
+                let width = adjustment.page_size();
+                if (state.page_width.replace(width) - width).abs() < 0.5
+                    || state.frozen.borrow().is_none()
+                {
+                    return;
+                }
+                // This runs while the view is laid out; change it after.
+                let weak = Rc::downgrade(&state);
+                gtk::glib::idle_add_local_once(move || {
+                    if let Some(state) = weak.upgrade() {
+                        Self(state).expand_as_usual();
+                    }
+                });
+            });
+        update_expanding_column(column_view);
+        this
+    }
+
+    /// Save the widths the user drags to `config`, through `saves`, and show
+    /// the ones saved there now. `radio_active` tells whether a radio view is
+    /// showing, whose widths are saved apart from the music ones.
+    pub fn persist(
+        &self,
+        config: Rc<RefCell<super::preferences::AppConfig>>,
+        saves: super::preferences::ConfigSaveQueue,
+        radio_active: Rc<dyn Fn() -> Option<bool>>,
+    ) {
+        self.0.radio.set(radio_active().unwrap_or(false));
+        let store = WidthStore {
+            config,
+            saves,
+            radio_active,
+        };
+        if self.0.store.set(store).is_err() {
+            tracing::warn!("Column widths are already saved");
+            return;
+        }
+        self.show_saved();
+    }
+
+    /// Give every column the width saved for the views showing, or its
+    /// built width. The narrowest window's rows keep theirs until it widens.
+    pub fn show_saved(&self) {
+        if self.0.compact.get() {
+            return;
+        }
+        let Some(view) = self.0.view.upgrade() else {
+            return;
+        };
+        self.expand_as_usual();
+        let widths: Vec<(String, i32)> = {
+            let config = match self.0.store.get().map(|store| store.config.try_borrow()) {
+                Some(Ok(config)) => Some(config),
+                Some(Err(_)) => {
+                    tracing::warn!("Configuration busy; column widths were not put back");
+                    return;
+                }
+                None => None,
+            };
+            let saved = |id: &str| {
+                let config = config.as_ref()?;
+                let music = config.column_widths.get(id);
+                if self.0.radio.get() {
+                    config.radio_column_widths.get(id).or(music).copied()
+                } else {
+                    music.copied()
+                }
+            };
+            self.0
+                .defaults
+                .iter()
+                .map(|(id, built)| {
+                    let width = saved(id).map_or(*built, super::preferences::bounded_column_width);
+                    (id.clone(), width)
+                })
+                .collect()
+        };
+        self.quietly(|| {
+            for (id, column) in identified_columns(&view) {
+                if let Some((_, width)) = widths.iter().find(|(wanted, _)| *wanted == id) {
+                    column.set_fixed_width(*width);
+                }
             }
         });
     }
-    update_expanding_column(column_view);
+
+    /// Run `set`, whose width changes are the app's, not the user's: they
+    /// aren't saved and don't freeze the expanding column.
+    pub fn quietly<R>(&self, set: impl FnOnce() -> R) -> R {
+        let was = self.0.writing.replace(true);
+        let result = set();
+        self.0.writing.set(was);
+        result
+    }
+
+    /// While the narrowest window shows two-line rows, nothing dragged is
+    /// saved, and the saved widths come back when it widens.
+    pub fn set_compact(&self, compact: bool) {
+        if self.0.compact.replace(compact) == compact {
+            return;
+        }
+        if compact {
+            self.expand_as_usual();
+        } else {
+            self.show_saved();
+        }
+    }
+
+    /// Give a frozen expanding column back its width, and let the usual
+    /// column expand.
+    fn expand_as_usual(&self) {
+        let frozen = self.0.frozen.borrow_mut().take();
+        if let Some((column, width)) =
+            frozen.and_then(|frozen| Some((frozen.column.upgrade()?, frozen.width)))
+        {
+            self.quietly(|| column.set_fixed_width(width));
+        }
+        if let Some(view) = self.0.view.upgrade() {
+            update_expanding_column(&view);
+        }
+    }
+
+    fn width_changed(&self, column: &gtk::ColumnViewColumn) {
+        let Some(id) = column.id() else {
+            return;
+        };
+        let width = column.fixed_width();
+        let before = self.0.seen.borrow_mut().insert(id.to_string(), width);
+        if self.0.writing.get() || self.0.compact.get() {
+            return;
+        }
+        self.follow_drag(column, before.unwrap_or(width));
+        self.save(&id, width);
+    }
+
+    /// Freeze the expanding column for a drag of `dragged`, whose width was
+    /// `before`, if the drag would otherwise move the columns before it.
+    fn follow_drag(&self, dragged: &gtk::ColumnViewColumn, before: i32) {
+        if let Some(frozen) = self.0.frozen.borrow_mut().as_mut() {
+            if frozen.column.upgrade().as_ref() == Some(dragged) {
+                frozen.width = dragged.fixed_width();
+            }
+            return;
+        }
+        let Some(view) = self.0.view.upgrade() else {
+            return;
+        };
+        let width = view.width();
+        let shown: Vec<gtk::ColumnViewColumn> = identified_columns(&view)
+            .into_iter()
+            .map(|(_, column)| column)
+            .filter(gtk::ColumnViewColumn::is_visible)
+            .collect();
+        let (Some(expanding), Some(at), Some(last)) = (
+            shown.iter().position(gtk::ColumnViewColumn::expands),
+            shown.iter().position(|column| column == dragged),
+            shown.last(),
+        ) else {
+            return;
+        };
+        // An expanding column after the dragged one already takes the
+        // difference, and the last column's right edge is the view's.
+        if width <= 0 || at < expanding || last == dragged {
+            return;
+        }
+        let set_width = |column: &gtk::ColumnViewColumn| {
+            if column == dragged {
+                before
+            } else {
+                column.fixed_width()
+            }
+        };
+        // Columns without a set width are measured; leave those alone.
+        if shown.iter().any(|column| set_width(column) < 0) {
+            return;
+        }
+        let expanding = &shown[expanding];
+        let own = set_width(expanding);
+        // Columns without an ID (the playing-row marker first, the zero-width
+        // sentinel last) take their fixed width out of the view's too.
+        let unidentified: i32 = view
+            .columns()
+            .iter::<gtk::ColumnViewColumn>()
+            .filter_map(Result::ok)
+            .filter(|column| column.id().is_none() && column.is_visible())
+            .map(|column| column.fixed_width().max(0))
+            .sum();
+        let spare = width - unidentified - shown.iter().map(set_width).sum::<i32>();
+        let laid_out = own + spare.max(0);
+        self.quietly(|| {
+            if expanding != dragged {
+                expanding.set_fixed_width(laid_out);
+            }
+            expanding.set_expand(false);
+            last.set_expand(true);
+        });
+        *self.0.frozen.borrow_mut() = Some(Frozen {
+            column: expanding.downgrade(),
+            width: if expanding == dragged {
+                dragged.fixed_width()
+            } else {
+                own
+            },
+        });
+    }
+
+    fn save(&self, id: &str, width: i32) {
+        let Some(store) = self.0.store.get() else {
+            return;
+        };
+        let Ok(mut config) = store.config.try_borrow_mut() else {
+            tracing::warn!(
+                column = id,
+                "Configuration busy; a column width was not saved"
+            );
+            return;
+        };
+        let widths = if self.0.radio.get() {
+            &mut config.radio_column_widths
+        } else {
+            &mut config.column_widths
+        };
+        // A double-click on the column's edge sets -1, automatic sizing,
+        // which is saved as it is rather than as the narrowest width.
+        widths.insert(
+            id.to_string(),
+            super::preferences::bounded_column_width(width),
+        );
+        drop(config);
+        store.saves.schedule();
+    }
+
+    /// Show the radio views' widths or the music ones, whichever views
+    /// are showing now.
+    fn follow_views(&self) {
+        let Some(radio) = self.0.store.get().and_then(|store| (store.radio_active)()) else {
+            return;
+        };
+        if self.0.radio.replace(radio) != radio {
+            self.show_saved();
+        }
+    }
+}
+
+/// The columns with a stable ID, which every column but the sentinel has,
+/// in view order.
+fn identified_columns(column_view: &gtk::ColumnView) -> Vec<(String, gtk::ColumnViewColumn)> {
+    column_view
+        .columns()
+        .iter::<gtk::ColumnViewColumn>()
+        .filter_map(Result::ok)
+        .filter_map(|column| Some((column.id()?.to_string(), column)))
+        .collect()
 }
 
 /// Mark the first visible column of `EXPANDING_COLUMN_PRIORITY` (else the
@@ -789,6 +1131,7 @@ fn add_sorted_column<F, S>(
             .single_line_mode(true)
             .build();
         list_item.set_child(Some(&label));
+        super::playing_row::style_playing_cell(list_item, &label);
     });
 
     factory.connect_bind(move |_, list_item| {
@@ -908,6 +1251,7 @@ fn add_rating_column(column_view: &gtk::ColumnView, library_commands: LibraryCom
             .build();
         button.set_sensitive(false);
         list_item.set_child(Some(&button));
+        super::playing_row::style_playing_cell(list_item, &button);
 
         let apply_item = list_item.downgrade();
         let apply_spin = spin.downgrade();
@@ -1701,9 +2045,12 @@ mod tests {
 pub mod widget_tests {
     use gtk::prelude::*;
 
-    use super::build_tracklist;
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
+
+    use super::{build_tracklist, ColumnWidths};
     use crate::ui::library_commands::LibraryCommandAdmission;
-    use crate::ui::preferences::apply_column_visibility;
+    use crate::ui::preferences::{apply_column_visibility, AppConfig, ConfigSaveQueue};
 
     /// The shown columns, and their widths' sum once Artist is dragged
     /// from 180px to 333px.
@@ -1712,15 +2059,17 @@ pub mod widget_tests {
 
     struct Shown {
         window: gtk::Window,
+        outer: gtk::Box,
         column_view: gtk::ColumnView,
         scrolled: gtk::ScrolledWindow,
+        widths: ColumnWidths,
     }
 
     /// The production tracklist showing `SHOWN`, with Artist dragged to
     /// 333px, presented in a window `width` wide.
     fn present_tracklist(width: i32) -> Shown {
         let (admission, _commands) = LibraryCommandAdmission::channel();
-        let (outer, _, _, column_view, _, _) = build_tracklist(&[], admission);
+        let (outer, _, _, column_view, _, _, widths) = build_tracklist(&[], admission);
         apply_column_visibility(&column_view, &SHOWN.map(String::from));
         column(&column_view, "Artist").set_fixed_width(333);
         let scrolled = outer
@@ -1736,8 +2085,10 @@ pub mod widget_tests {
         settle(|| column_view.width() > 0, "the tracklist is allocated");
         Shown {
             window,
+            outer,
             column_view,
             scrolled,
+            widths,
         }
     }
 
@@ -1785,6 +2136,10 @@ pub mod widget_tests {
         }
         let mut spans = Vec::new();
         walk(column_view.upcast_ref(), column_view, &mut spans);
+        // The untitled playing-row marker leads; the rest are the shown
+        // columns'.
+        let (marker_left, _) = spans.remove(0);
+        assert_eq!(marker_left, 0, "the playing-row marker leads: {spans:?}");
         // The zero-width sentinel's header still draws at its minimum
         // size, just past the last column.
         let right_edge = column_view.width();
@@ -1794,6 +2149,13 @@ pub mod widget_tests {
 
     fn header_width(column_view: &gtk::ColumnView, index: usize) -> i32 {
         header_spans(column_view)[index].1
+    }
+
+    /// Whether the last shown header ends at the view's right edge.
+    fn headers_fill(column_view: &gtk::ColumnView) -> bool {
+        header_spans(column_view)
+            .last()
+            .is_some_and(|(left, width)| left + width == column_view.width())
     }
 
     fn assert_headers_fill(column_view: &gtk::ColumnView) {
@@ -1863,5 +2225,220 @@ pub mod widget_tests {
         );
         assert_eq!(header_width(&narrow.column_view, 1), 250);
         narrow.window.destroy();
+    }
+
+    /// Dragging a column after the expanding Title moves only the dragged
+    /// edge and the columns after it, while the rows still reach the right
+    /// edge; Title takes the spare width again once the view's width
+    /// changes. Dragging a column before Title, or the last one, leaves
+    /// Title expanding as before.
+    #[allow(clippy::too_many_lines)] // one drag after another on the same view
+    pub fn dragging_a_column_moves_only_the_columns_after_it() {
+        // The playing-row marker leads every row, so the identified columns
+        // share the same 1000 px they would have without it.
+        let shown = present_tracklist(1000 + crate::ui::playing_row::MARKER_COLUMN_WIDTH);
+        let view = &shown.column_view;
+        let width = view.width();
+        let before = header_spans(view);
+        assert!(before[1].1 > 250, "Title takes the spare width: {before:?}");
+
+        // Wider: Artist's right edge follows the drag, Album moves with it,
+        // and the view scrolls rather than squeezing Title.
+        column(view, "Artist").set_fixed_width(373);
+        settle(|| header_width(view, 3) == 373, "Artist is wider");
+        let spans = header_spans(view);
+        assert_eq!(spans[..3], before[..3], "nothing before Artist moves");
+        assert_eq!(spans[3], (before[3].0, 373));
+        assert_eq!(spans[4], (before[4].0 + 40, 200));
+        assert_eq!(shown.scrolled.hadjustment().upper(), f64::from(width + 40));
+        assert!(!column(view, "Title").expands());
+
+        // Narrower: Album, the last column, takes the spare width.
+        column(view, "Artist").set_fixed_width(293);
+        settle(|| header_width(view, 3) == 293, "Artist is narrower");
+        let spans = header_spans(view);
+        assert_eq!(spans[..3], before[..3], "nothing before Artist moves");
+        assert_eq!(spans[3], (before[3].0, 293));
+        assert_eq!(spans[4], (before[4].0 - 40, 240));
+        assert_headers_fill(view);
+        assert!(column(view, "Album").expands());
+        assert_eq!(column(view, "Album").fixed_width(), 200);
+
+        // A new view width gives Title back its own width and the spare one.
+        shown.outer.set_margin_start(100);
+        settle(
+            || column(view, "Title").expands() && view.width() == width - 100,
+            "Title expands again",
+        );
+        settle(|| headers_fill(view), "the headers follow");
+        assert_headers_fill(view);
+        assert_eq!(column(view, "Title").fixed_width(), 250);
+        assert!(!column(view, "Album").expands());
+        assert_eq!(
+            column(view, "Artist").fixed_width(),
+            293,
+            "the drag is kept"
+        );
+
+        // Widths the app sets don't freeze Title.
+        shown
+            .widths
+            .quietly(|| column(view, "Time").set_fixed_width(70));
+        assert!(column(view, "Title").expands());
+        settle(|| header_width(view, 2) == 70, "Time is wider");
+
+        // A column before Title: Title gives or takes the difference, so
+        // nothing after it moves.
+        let before = header_spans(view);
+        column(view, "#").set_fixed_width(80);
+        settle(|| header_width(view, 0) == 80, "# is wider");
+        let spans = header_spans(view);
+        assert_eq!(spans[1], (before[1].0 + 30, before[1].1 - 30));
+        assert_eq!(spans[2..], before[2..], "nothing after Title moves");
+        assert!(column(view, "Title").expands());
+
+        // The last column ends at the view's edge, so Title still takes
+        // the difference (2 px are left of the 900).
+        column(view, "Album").set_fixed_width(205);
+        settle(|| header_width(view, 4) == 205, "Album is wider");
+        assert_headers_fill(view);
+        assert!(column(view, "Title").expands());
+
+        // Title itself: GTK first fixes it at the width it's drawn at.
+        let title = column(view, "Title");
+        let drawn = header_width(view, 1);
+        title.set_fixed_width(drawn);
+        title.set_fixed_width(drawn - 50);
+        settle(|| header_width(view, 1) == drawn - 50, "Title is narrower");
+        assert_headers_fill(view);
+        assert!(column(view, "Album").expands());
+        shown.outer.set_margin_start(0);
+        settle(|| column(view, "Title").expands(), "Title expands again");
+        assert_eq!(title.fixed_width(), drawn - 50, "the dragged width is kept");
+
+        // Hiding a column also ends a frozen drag.
+        column(view, "Artist").set_fixed_width(300);
+        assert!(column(view, "Album").expands());
+        apply_column_visibility(
+            view,
+            &SHOWN[..4]
+                .iter()
+                .map(|id| id.to_string())
+                .collect::<Vec<_>>(),
+        );
+        assert!(column(view, "Title").expands() && !column(view, "Album").expands());
+        assert_eq!(title.fixed_width(), drawn - 50);
+        shown.window.destroy();
+    }
+
+    /// Dragged widths are saved by column ID, the radio views' apart from
+    /// the music ones, and come back; widths the app sets itself, and those
+    /// in the narrowest window's two-line rows, aren't saved.
+    pub fn dragged_widths_are_saved_and_radio_keeps_its_own() {
+        let (admission, _commands) = LibraryCommandAdmission::channel();
+        let (_, _, _, view, _, _, widths) = build_tracklist(&[], admission);
+        let mut saved = AppConfig::default();
+        saved.column_widths.insert("Artist".to_string(), 333);
+        saved.column_widths.insert("Album".to_string(), 1_000_000);
+        saved.column_widths.insert("Lyrics".to_string(), 90);
+        let config = Rc::new(RefCell::new(saved));
+        let writes = Rc::new(Cell::new(0));
+        let counter = writes.clone();
+        let saves = ConfigSaveQueue::with_writer(
+            config.clone(),
+            Rc::new(move |_: &AppConfig| {
+                counter.set(counter.get() + 1);
+                true
+            }),
+        );
+        let radio = Rc::new(Cell::new(false));
+        let showing = radio.clone();
+        widths.persist(
+            config.clone(),
+            saves.clone(),
+            Rc::new(move || Some(showing.get())),
+        );
+        let width = |id: &str| column(&view, id).fixed_width();
+        assert_eq!(width("Artist"), 333, "a saved width comes back");
+        assert_eq!(width("Album"), 4000, "within bounds");
+        assert_eq!(
+            width("Title"),
+            250,
+            "an unsaved column keeps its built width"
+        );
+
+        // A drag is saved once, however many steps it takes.
+        for step in [150, 160, 170] {
+            column(&view, "Genre").set_fixed_width(step);
+        }
+        column(&view, "Time").set_fixed_width(3);
+        assert_eq!(config.borrow().column_widths.get("Genre"), Some(&170));
+        assert_eq!(
+            config.borrow().column_widths.get("Time"),
+            Some(&24),
+            "within bounds"
+        );
+        saves.flush();
+        assert_eq!(writes.get(), 1);
+        widths.quietly(|| column(&view, "Genre").set_fixed_width(90));
+        assert_eq!(config.borrow().column_widths.get("Genre"), Some(&170));
+
+        // The radio views start from the music widths, and keep their own.
+        radio.set(true);
+        crate::ui::radio::apply_radio_columns(&view, true);
+        assert_eq!(width("Artist"), 333);
+        assert_eq!(width("Genre"), 170);
+        column(&view, "Artist").set_fixed_width(120);
+        assert_eq!(
+            config.borrow().radio_column_widths.get("Artist"),
+            Some(&120)
+        );
+        assert_eq!(config.borrow().column_widths.get("Artist"), Some(&333));
+        radio.set(false);
+        crate::ui::radio::apply_radio_columns(&view, false);
+        assert_eq!(width("Artist"), 333, "the music width comes back");
+        radio.set(true);
+        crate::ui::radio::apply_radio_columns(&view, true);
+        assert_eq!(width("Artist"), 120, "and the radio one");
+        radio.set(false);
+        crate::ui::radio::apply_radio_columns(&view, false);
+
+        // A double-click on a column's edge sizes it to its content (GTK
+        // sets -1). That is saved as automatic sizing, never as the
+        // narrowest width, and comes back after the radio views.
+        column(&view, "Composer").set_fixed_width(-1);
+        assert_eq!(
+            config.borrow().column_widths.get("Composer"),
+            Some(&crate::ui::preferences::AUTOMATIC_COLUMN_WIDTH)
+        );
+        radio.set(true);
+        crate::ui::radio::apply_radio_columns(&view, true);
+        radio.set(false);
+        crate::ui::radio::apply_radio_columns(&view, false);
+        assert_eq!(width("Composer"), -1, "automatic sizing comes back");
+        column(&view, "Composer").set_fixed_width(140);
+        assert_eq!(config.borrow().column_widths.get("Composer"), Some(&140));
+
+        // Two-line rows: Title takes its text's width and nothing is saved.
+        widths.set_compact(true);
+        widths.quietly(|| column(&view, "Title").set_fixed_width(-1));
+        column(&view, "Time").set_fixed_width(99);
+        assert_eq!(config.borrow().column_widths.get("Time"), Some(&24));
+        widths.set_compact(false);
+        assert_eq!(width("Title"), 250);
+        assert_eq!(width("Time"), 24, "the saved width comes back");
+
+        // Reset to Defaults clears them, as Preferences does.
+        {
+            let mut cfg = config.borrow_mut();
+            cfg.column_widths.clear();
+            cfg.radio_column_widths.clear();
+        }
+        widths.show_saved();
+        assert_eq!(
+            (width("Artist"), width("Album"), width("Time")),
+            (180, 200, 60)
+        );
+        saves.flush();
     }
 }

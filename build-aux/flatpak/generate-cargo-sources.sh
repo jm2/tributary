@@ -6,8 +6,11 @@ REPO_ROOT="$(CDPATH= cd -- "${SCRIPT_DIR}/../.." && pwd)"
 GENERATOR="${SCRIPT_DIR}/flatpak-cargo-generator.py"
 CHECKSUM="${SCRIPT_DIR}/flatpak-cargo-generator.sha256"
 REQUIREMENTS="${SCRIPT_DIR}/generator-requirements.txt"
-CARGO_LOCK="${REPO_ROOT}/Cargo.lock"
-OUTPUT="${SCRIPT_DIR}/cargo-sources.json"
+# Optional arguments: a Cargo.lock to read and the JSON file to write. The
+# defaults are the working tree's lockfile and build-aux/flatpak/cargo-sources.json;
+# make-flathub-manifest.py passes a release tag's lockfile instead.
+CARGO_LOCK="${1:-${REPO_ROOT}/Cargo.lock}"
+OUTPUT="${2:-${SCRIPT_DIR}/cargo-sources.json}"
 PYTHON="${PYTHON:-python3}"
 
 command -v sha256sum >/dev/null 2>&1 || {

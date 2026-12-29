@@ -22,6 +22,8 @@ mod m20260720_000017_lastfm_scrobble_queue;
 mod m20260721_000018_lastfm_delivery_pause;
 mod m20260807_000019_playlist_sidebar_order;
 mod m20260903_000020_lastfm_policy;
+mod m20261227_000021_native_track_paths;
+mod m20261229_000022_playlist_entry_native_path;
 
 pub struct Migrator;
 
@@ -49,6 +51,8 @@ impl MigratorTrait for Migrator {
             Box::new(m20260721_000018_lastfm_delivery_pause::Migration),
             Box::new(m20260807_000019_playlist_sidebar_order::Migration),
             Box::new(m20260903_000020_lastfm_policy::Migration),
+            Box::new(m20261227_000021_native_track_paths::Migration),
+            Box::new(m20261229_000022_playlist_entry_native_path::Migration),
         ]
     }
 }
@@ -63,7 +67,8 @@ pub async fn revalidate_critical_objects(
     m20260720_000017_lastfm_scrobble_queue::revalidate(db).await?;
     m20260721_000018_lastfm_delivery_pause::revalidate(db).await?;
     m20260807_000019_playlist_sidebar_order::revalidate(db).await?;
-    m20260903_000020_lastfm_policy::revalidate(db).await
+    m20260903_000020_lastfm_policy::revalidate(db).await?;
+    m20261227_000021_native_track_paths::revalidate(db).await
 }
 
 #[cfg(test)]

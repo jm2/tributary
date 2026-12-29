@@ -2,9 +2,9 @@
 app:
   not_playing: "재생 중이 아님"
   scanning: "라이브러리 스캔 중…"
-  unsupported_file_names_skipped:
-    one: "오디오 파일 %{count}개를 건너뛰었습니다: 파일 이름이 올바른 UTF-8이 아닙니다"
-    other: "오디오 파일 %{count}개를 건너뛰었습니다: 파일 이름이 올바른 UTF-8이 아닙니다"
+  unmatched_tracks_kept:
+    one: "트랙 %{count}개를 재생할 수 없습니다: 이전 버전에서 파일 이름을 정확하게 저장하지 못했습니다. 재생 기록과 평점은 유지됩니다."
+    other: "트랙 %{count}개를 재생할 수 없습니다: 이전 버전에서 파일 이름을 정확하게 저장하지 못했습니다. 재생 기록과 평점은 유지됩니다."
   live: "라이브"
 
 # ── Header bar ─────────────────────────────────────────────────────
@@ -41,17 +41,39 @@ sidebar:
   top_clicked: "인기 방송국"
   top_voted: "평점 높은 방송국"
   stations_near_me: "내 주변 방송국"
+  my_stations: "내 방송국"
   playlists: "재생목록"
   devices: "장치"
   usb_device: "USB 장치"
   add_server: "서버 추가"
   remove_server: "서버 제거"
+  forget_password: "저장된 비밀번호 삭제"
   disconnect: "연결 끊기"
   new_playlist_menu: "새 재생목록"
   new_smart_playlist_menu: "새 스마트 재생목록"
   rename: "이름 변경"
   delete: "삭제"
   edit_smart_playlist: "스마트 재생목록 편집…"
+
+# ── My Stations (saved internet radio) ────────────────────────────
+radio_stations:
+  add_menu: "방송국 추가…"
+  add_heading: "방송국 추가"
+  edit_heading: "방송국 편집"
+  edit_menu: "방송국 편집…"
+  remove_menu: "내 방송국에서 제거"
+  dialog_body: "스트림 주소나 방송국 재생 목록(.pls, .m3u, .m3u8, .xspf, .asx) 주소를 입력하세요."
+  name_placeholder: "방송국 이름"
+  url_placeholder: "스트림 또는 재생 목록 주소"
+  name_invalid: "%{count}자 이하의 이름을 입력하세요."
+  url_invalid: "사용자 이름, 비밀번호, #프래그먼트가 없는 http:// 또는 https:// 주소를 입력하세요."
+  remove_heading: "방송국을 제거할까요?"
+  remove_body: "“%{name}” 방송국이 내 방송국에서 제거됩니다. 나중에 다시 추가할 수 있습니다."
+  remove_many_heading: "선택한 방송국을 제거할까요?"
+  remove_many_body: "선택한 방송국이 내 방송국에서 제거됩니다. 나중에 다시 추가할 수 있습니다."
+  empty: "저장된 방송국이 아직 없습니다. 내 방송국 옆의 + 버튼으로 추가하세요."
+  save_failed: "방송국을 저장하지 못해 아무것도 변경되지 않았습니다."
+  limit_reached: "내 방송국이 가득 찼습니다. 방송국을 제거한 후 추가하세요."
 
 # ── Browser ────────────────────────────────────────────────────────
 browser:
@@ -91,6 +113,11 @@ columns:
   country: "국가"
   state_province: "시/도"
 
+# ── Tracklist rows ─────────────────────────────────────────────────
+tracklist:
+  playing: "재생 중"
+  paused: "일시 정지됨"
+
 # ── Track ratings ─────────────────────────────────────────────
 ratings:
   unrated: "평점 없음"
@@ -116,6 +143,15 @@ preferences:
   devices: "장치"
   scan_local_devices_title: "마운트된 장치 검색"
   scan_local_devices_subtitle: "USB 드라이브나 네트워크 마운트 같은 마운트된 드라이브와 공유를 나열하고 음악을 검색합니다."
+  # Preferences → Background Playback (#436). Linux and Windows say tray;
+  # macOS says menu bar.
+  background_playback: "백그라운드 재생"
+  tray_title: "시스템 트레이에 표시"
+  menu_bar_title: "메뉴 막대에 표시"
+  tray_subtitle: "창을 닫아도 Tributary는 계속 재생합니다. 트레이 아이콘으로 창을 다시 표시하거나 종료할 수 있습니다."
+  menu_bar_subtitle: "창을 닫아도 Tributary는 계속 재생합니다. 메뉴 막대 아이콘으로 창을 다시 표시하거나 종료할 수 있습니다."
+  tray_unavailable: "이 데스크톱은 트레이 아이콘을 표시하지 않으므로 창을 닫으면 Tributary가 종료됩니다. GNOME에서는 AppIndicator 확장 기능으로 표시할 수 있습니다."
+  tray_failed: "아이콘을 표시할 수 없어 창을 닫으면 Tributary가 종료됩니다."
   chromecast: "Chromecast"
   cast_fixed_port_title: "고정 포트 사용"
   cast_fixed_port_subtitle: "Chromecast 기기는 이 포트로 연결해 오디오를 가져오므로 방화벽 규칙 하나로 허용할 수 있습니다. 전송 중에 변경 사항을 적용하려면 다른 출력으로 전환했다가 다시 돌아오세요."
@@ -175,6 +211,12 @@ dialogs:
   missing_server_url: "올바른 서버 주소를 입력하세요(예: https://music.example.com)."
   missing_username: "사용자 이름을 입력하세요."
   missing_password: "비밀번호를 입력하세요."
+  remember_password: "비밀번호 기억"
+  remember_password_unavailable: "시스템 키링을 사용할 수 없어 이 비밀번호를 기억할 수 없습니다."
+  remembered_password_not_saved: "“%{name}”의 비밀번호를 시스템 키링에 저장할 수 없습니다."
+  remembered_password_forgotten: "“%{name}”의 저장된 비밀번호를 삭제했습니다."
+  remembered_password_none: "“%{name}”에 저장된 비밀번호가 없습니다."
+  remembered_password_not_removed: "시스템 키링에 연결할 수 없어 “%{name}”의 저장된 비밀번호를 삭제하지 못했습니다."
   new_playlist_heading: "새 재생목록"
   playlist_name: "재생목록 이름"
   rename_playlist_heading: "재생목록 이름 변경"
@@ -223,7 +265,6 @@ playlist_io:
   import_success_heading: "XSPF 재생목록을 가져옴"
   import_warning_heading: "경고와 함께 XSPF 재생목록을 가져옴"
   import_success_body: "“%{name}”을(를) 가져왔습니다.\n\n일치: %{matched}\n불일치(보존됨): %{unmatched}\n실패(가져오지 않음): %{failed}"
-  import_skipped_unsupported_names: "건너뜀(파일 이름이 올바른 UTF-8이 아님): %{count}"
   import_failed_heading: "XSPF 재생목록을 가져올 수 없음"
   import_rollback_body: "%{error}\n\n재생목록이나 항목을 확정하지 않았으며 모든 데이터베이스 변경 사항을 되돌렸습니다."
   import_worker_failed_body: "가져오기 작업이 결과를 보고하기 전에 중지되었습니다: %{error}\n\n확정된 재생목록을 표시하지 않았습니다."
@@ -665,6 +706,12 @@ rhythmbox_migration:
       automatic_rating_semantics: "자동 재생목록 평점 규칙을 정확히 표현할 수 없음"
       invalid_occurrence: "사용할 수 있는 로컬 파일 위치가 없음"
       unmatched_occurrence: "일치하지 않는 경로로 보존됨"
+
+# The tray (menu bar on macOS) icon's menu. Labels carry no mnemonics.
+tray:
+  show_window: "Tributary 표시"
+  hide_window: "Tributary 숨기기"
+  quit: "Tributary 종료"
 
 # ── Equalizer ──────────────────────────────────────────────────────
 equalizer:
