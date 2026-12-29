@@ -136,7 +136,8 @@ def validate(manifest: str, tag: str, commit: str) -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    # `python -OO` strips docstrings, leaving `__doc__` as None.
+    parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
     parser.add_argument("tag", help="release tag, for example v0.9.0")
     parser.add_argument("output", type=pathlib.Path, help="directory to write into")
     parser.add_argument(
