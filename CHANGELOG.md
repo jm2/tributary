@@ -52,12 +52,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   takes up any spare width until you resize the window, when Title takes it again. (#521)
 - **File names that aren't valid UTF-8** — Audio files whose names contain bytes that aren't valid
   UTF-8, such as Latin-1 names from an older system, are now indexed, played, renamed, tag-edited
-  and copied to devices, and XSPF playlists export and import them exactly. Two such names that
-  look alike stay separate tracks. If a tag save on such a file is interrupted, the next scan puts
-  the original back under its exact name. Tracks an earlier version stored under an approximate
-  name are kept with their ratings, play counts and playlist entries instead of being removed at
-  the next scan; Tributary can't tell which file they meant, so they can't be played, and it says
-  how many it keeps. (#258)
+  and copied to devices, and XSPF playlists export and import them exactly. Two such names that look
+  alike stay separate tracks. If a tag save on such a file is interrupted, the next scan puts the
+  original back under its exact name, when that name is at most 92 bytes long; a longer one stays
+  hidden until you move it back by hand, and its track loses its rating and play history. Tracks an
+  earlier version stored under an approximate name are kept with their ratings, play counts and
+  playlist entries instead of being removed at the next scan; Tributary can't tell which file they
+  meant, so they can't be played, and it says how many it keeps. (#258)
 
 ### Security
 
