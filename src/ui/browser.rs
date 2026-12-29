@@ -4018,6 +4018,8 @@ mod tests {
                 assert_unbind_reset(&list_item, &row);
 
                 crate::ui::context_menu::tests::popover_from_menu_model_attaches_a_visible_child_widget();
+                crate::ui::context_menu::tests::control_click_gesture_sees_the_click_before_the_row(
+                );
                 crate::ui::context_menu::tests::per_row_playlist_drop_target_drives_the_production_drop_path();
                 crate::ui::context_menu::tests::track_drag_offers_files_only_for_all_local_selections();
                 crate::ui::context_menu::tests::keyboard_add_action_matches_the_drag_payload_contract();
@@ -4059,6 +4061,9 @@ mod tests {
                 crate::ui::equalizer_panel::widget_tests::equalizer_sliders_follow_the_keyboard();
                 crate::ui::equalizer_panel::widget_tests::the_wheel_over_the_sliders_scrolls_the_page_not_a_slider();
                 crate::ui::equalizer_panel::widget_tests::the_equalizer_window_opens_once_and_escape_closes_it();
+                crate::ui::shortcuts::widget_tests::shortcuts_use_the_platforms_primary_key();
+                crate::ui::shortcuts::widget_tests::closing_closes_the_dialog_in_front_before_the_window();
+                crate::ui::shortcuts::widget_tests::preferences_open_only_when_no_dialog_is_in_front();
                 crate::ui::equalizer_panel::widget_tests::the_equalizer_window_follows_the_selected_output();
                 crate::ui::equalizer_panel::widget_tests::the_eq_button_shows_whether_the_equalizer_is_on();
                 crate::ui::equalizer_panel::widget_tests::clicking_the_eq_button_opens_the_window_without_toggling_it();

@@ -946,12 +946,16 @@ closing the window quits Tributary, as before.
 | `Ctrl+F` / `Cmd+F` | Focus search bar |
 | `Ctrl+J` / `Cmd+J` | Jump to the playing track |
 | `Escape` | Clear the search |
-| `Shift+F10` / `Menu` | Open the tracklist context menu |
+| `Shift+F10` / `Menu` | Open the tracklist context menu (on a Mac laptop, `Shift+fn+F10`) |
+| Control-click (macOS) | Open the context menu of a track or a sidebar item |
+| `Ctrl+,` / `Cmd+,` | Open Preferences |
+| `Ctrl+W` / `Cmd+W` | Close the window, or the dialog in front of it |
+| `Cmd+M` (macOS) | Minimize the window |
 | `Ctrl+Q` / `Cmd+Q` | Quit |
 
 ### Preferences
 
-Open **Preferences** from the hamburger menu (☰) to:
+Open **Preferences** from the hamburger menu (☰), or with `Ctrl+,` / `Cmd+,`, to:
 - Change the local music library folders (supports multiple directories). On Linux and macOS a
   folder may be a symbolic link to another location; its tracks keep the path you added. Symbolic
   links inside a library folder are not followed. Removing a folder forgets its tracks, with their

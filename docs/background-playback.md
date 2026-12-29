@@ -11,10 +11,10 @@ is off closing the window quits Tributary exactly as before.
 
 With the switch on and an icon showing:
 
-- **Closing the window** (its close button, Alt+F4, the window manager) saves the window
-  geometry and pane positions, hides the window and any window over it (the equalizer), and
-  holds the `GApplication` so it keeps running. Playback, MPRIS / SMTC / Now Playing, Last.fm and
-  Chromecast carry on unchanged.
+- **Closing the window** (its close button, `Ctrl+W` / `Cmd+W`, Alt+F4, the window manager) saves
+  the window geometry and pane positions, hides the window and any window over it (the equalizer),
+  and holds the `GApplication` so it keeps running. Playback, MPRIS / SMTC / Now Playing, Last.fm
+  and Chromecast carry on unchanged.
 - **The icon** shows or hides the window when clicked, where the platform has a click (Linux and
   Windows). Its menu has *Show Tributary* / *Hide Tributary*, *Play* / *Pause*, *Previous*,
   *Next* and *Quit Tributary*. The transport items click the header's own buttons, so they do

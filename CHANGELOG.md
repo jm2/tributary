@@ -31,6 +31,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   nothing is written to `servers.json`. Right-click a saved server to forget its password;
   removing the server forgets it too. Without a keyring, or if the server no longer accepts the
   saved password, Tributary asks for it as before. Not available on Android. (#529)
+- **Shortcuts for Preferences and closing** — `Ctrl+,` (`Cmd+,` on macOS) opens Preferences, and the
+  main menu shows it. `Ctrl+W` (`Cmd+W`) closes the window, or the dialog in front of it, as the
+  close button does; it closes the equalizer too. On macOS, `Cmd+M` minimizes the window and
+  Control-click opens the context menu of a track or a sidebar item.
 
 ### Fixed
 

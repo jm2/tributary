@@ -397,7 +397,7 @@ fn primary_menu(locale: &str) -> gtk::gio::Menu {
         ("header.jump_to_playing_menu", "win.jump-to-playing"),
         ("header.rescan_library", "win.rescan-library"),
         ("header.equalizer_menu", "win.show-equalizer"),
-        ("header.preferences_menu", "win.show-preferences"),
+        ("header.preferences_menu", "app.preferences"),
         ("header.about_menu", "app.about"),
     ] {
         section.append(

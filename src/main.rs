@@ -391,6 +391,7 @@ fn main() {
     app.add_action_entries([quit_action, about_action]);
     // <primary> = Cmd on macOS, Ctrl on Linux/Windows.
     app.set_accels_for_action("app.quit", &["<primary>q"]);
+    ui::shortcuts::install(app.upcast_ref());
 
     #[cfg(unix)]
     forward_termination_signals(&app, &rt_handle);

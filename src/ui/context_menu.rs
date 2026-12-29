@@ -507,6 +507,50 @@ fn is_keyboard_context_menu_trigger(key: gtk::gdk::Key, modifiers: gtk::gdk::Mod
         || (key == gtk::gdk::Key::F10 && effective == ModifierType::SHIFT_MASK)
 }
 
+/// Whether Control-click opens context menus too. It does on macOS, where
+/// that is the one-button way to ask for one; elsewhere Control-click adds
+/// to the selection.
+pub const CONTROL_CLICK_OPENS_MENU: bool = cfg!(target_os = "macos");
+
+/// Whether `modifiers` hold Control and no other modifier. Lock keys and
+/// mouse buttons don't count.
+fn is_control_click(modifiers: gtk::gdk::ModifierType) -> bool {
+    use gtk::gdk::ModifierType;
+
+    let held = modifiers
+        & (ModifierType::SHIFT_MASK
+            | ModifierType::CONTROL_MASK
+            | ModifierType::ALT_MASK
+            | ModifierType::SUPER_MASK
+            | ModifierType::HYPER_MASK
+            | ModifierType::META_MASK);
+    held == ModifierType::CONTROL_MASK
+}
+
+/// A gesture that runs `open` on a Control-click, for platforms where
+/// [`CONTROL_CLICK_OPENS_MENU`] holds.
+///
+/// It runs in the capture phase, before the row under the pointer sees the
+/// click. When `open` shows a menu, the gesture claims the click, so the
+/// row neither changes the selection nor starts a drag: the menu acts on
+/// what a secondary click's would.
+pub fn control_click_menu_gesture(
+    open: impl Fn(&gtk::GestureClick, f64, f64) -> bool + 'static,
+) -> gtk::GestureClick {
+    let gesture = gtk::GestureClick::new();
+    gesture.set_button(gtk::gdk::BUTTON_PRIMARY);
+    gesture.set_propagation_phase(gtk::PropagationPhase::Capture);
+    gesture.connect_pressed(move |gesture, _n_press, x, y| {
+        let state = if is_control_click(gesture.current_event_state()) && open(gesture, x, y) {
+            gtk::EventSequenceState::Claimed
+        } else {
+            gtk::EventSequenceState::Denied
+        };
+        gesture.set_state(state);
+    });
+    gesture
+}
+
 fn expose_context_menu_accessibility(column_view: &gtk::ColumnView) {
     column_view.update_property(&[
         gtk::accessible::Property::HasPopup(CONTEXT_MENU_INTERACTION.has_popup),
@@ -736,6 +780,21 @@ fn attach_pointer_context_menu(state: &WindowState, popup_menu: &ContextMenuPopu
         });
     }
     state.column_view.add_controller(gesture);
+    if CONTROL_CLICK_OPENS_MENU {
+        let popup_menu = Rc::clone(popup_menu);
+        state
+            .column_view
+            .add_controller(control_click_menu_gesture(move |gesture, x, y| {
+                let Some(cv) = gesture
+                    .widget()
+                    .and_then(|widget| widget.downcast::<gtk::ColumnView>().ok())
+                else {
+                    return false;
+                };
+                let anchor = gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1);
+                popup_menu(&cv, Some(anchor))
+            }));
+    }
 }
 
 fn attach_keyboard_context_menu(state: &WindowState, popup_menu: ContextMenuPopupFn) {
@@ -2813,6 +2872,45 @@ pub mod tests {
         assert!(!active_source_is_automatic_device(&store, "/media/player"));
         assert!(!active_source_is_automatic_device(&store, "device:opaque"));
         assert!(!active_source_is_automatic_device(&store, "local"));
+    }
+
+    #[test]
+    fn only_a_bare_control_click_counts_as_a_menu_click() {
+        use gtk::gdk::ModifierType;
+
+        assert!(is_control_click(ModifierType::CONTROL_MASK));
+        assert!(
+            is_control_click(ModifierType::CONTROL_MASK | ModifierType::LOCK_MASK),
+            "Caps Lock is ambient"
+        );
+        assert!(
+            is_control_click(ModifierType::CONTROL_MASK | ModifierType::BUTTON1_MASK),
+            "a held button is not a modifier"
+        );
+        assert!(!is_control_click(ModifierType::empty()));
+        for other in [
+            ModifierType::SHIFT_MASK,
+            ModifierType::ALT_MASK,
+            ModifierType::SUPER_MASK,
+            ModifierType::HYPER_MASK,
+            ModifierType::META_MASK,
+        ] {
+            assert!(!is_control_click(other), "{other:?}");
+            assert!(
+                !is_control_click(ModifierType::CONTROL_MASK | other),
+                "Control with {other:?} is another chord"
+            );
+        }
+        assert_eq!(CONTROL_CLICK_OPENS_MENU, cfg!(target_os = "macos"));
+    }
+
+    /// The Control-click gesture listens to the primary button ahead of the
+    /// row under the pointer, so it can take the click before the row
+    /// selects or drags.
+    pub fn control_click_gesture_sees_the_click_before_the_row() {
+        let gesture = control_click_menu_gesture(|_, _, _| true);
+        assert_eq!(gesture.button(), gtk::gdk::BUTTON_PRIMARY);
+        assert_eq!(gesture.propagation_phase(), gtk::PropagationPhase::Capture);
     }
 
     #[test]

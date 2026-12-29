@@ -693,6 +693,12 @@ pub fn build_sidebar(
                 }
             });
             row_box.add_controller(gesture);
+            if context_menu::CONTROL_CLICK_OPENS_MENU {
+                let open_menu = Rc::clone(&open_menu);
+                row_box.add_controller(context_menu::control_click_menu_gesture(move |_, x, y| {
+                    open_menu(x, y)
+                }));
+            }
 
             let gesture = gtk::GestureLongPress::builder().touch_only(true).build();
             gesture.connect_pressed(move |gesture, x, y| {
