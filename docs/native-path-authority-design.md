@@ -92,6 +92,18 @@ What ships:
   quarantine name (`root_authority::quarantine_name`) that keeps a short leaf
   byte for byte, so when a save is interrupted the next scan puts the
   original back under its exact name; the limits are under "Not done".
+- **Unresolved imported entries (§4.1, §6.3.1).** When an imported local
+  entry matches no track, import keeps the exact key of its location in
+  `playlist_entries.match_native_path`, beside the display text in
+  `match_file_path`: that is what the entry shows, and what the table's
+  orphan-evidence `CHECK` reads. Reconciliation tries the key first, then
+  exact display text, then the title, artist, album and duration
+  fingerprint. A relinked entry drops the key and follows its track. Root
+  reauthorization moves the key with its root and rebuilds the display text
+  from the moved path. So a location-only entry whose name is not valid
+  UTF-8, which import used to drop when nothing matched, is kept. It, and an
+  entry for a real name that contains U+FFFD, relink to exactly their file
+  once it is indexed, never to another whose name displays alike.
 
 Where it departs from the contract, and why:
 
@@ -117,19 +129,19 @@ Where it departs from the contract, and why:
   A quarantined track is exported without a location. On Windows a name with
   an unpaired surrogate has no `file://` URI, so its entry is exported without
   one.
+- **`match_native_path` comes in migration 22, as a BLOB, with the
+  fingerprint after it (§4.1, §6.3.1).** Builds of this work had already
+  applied migration 21, and the ledger never runs a migration twice, so the
+  column has a migration of its own: a plain `ADD COLUMN`, as the contract
+  asked. It is a BLOB with the same `CHECK` as `tracks.native_path`, for the
+  reason above. When no track has the key, the fingerprint is still tried, as
+  for an entry that kept exact display text: the contract stopped at the key,
+  which would leave an entry whose file moved unlinked for good. `down()`
+  drops the column without refusing; an unresolved entry then relinks by
+  display text and fingerprint, as before this migration.
 
 Not done:
 
-- `playlist_entries.match_native_path` (§4.1, §6.3.1). An imported entry whose
-  path is not valid UTF-8 and matches no track keeps only its title, artist,
-  album and duration for later relinking, and stored path text that contains
-  U+FFFD is never used as path evidence. Stored text can't tell a lossy legacy
-  rendering from a real name that contains U+FFFD, so the second loses its
-  link too: an XSPF entry for such a file, imported before the file is indexed
-  and with no title or artist to match, stays unlinked once it is indexed. It
-  stays listed, and importing the playlist again after the scan links it. On
-  `main` it linked by display text, which could also pick the wrong file. The
-  column, holding the native key that legacy rows never have, fixes both.
 - Rhythmbox import still refuses a location that is not valid UTF-8 (§10).
 - An original hidden by an interrupted tag save is put back only from a
   quarantine name that keeps its whole leaf (at most 92 bytes) and, when that

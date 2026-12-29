@@ -1577,6 +1577,7 @@ where
                 match_artist: Set(String::new()),
                 match_album: Set(String::new()),
                 match_duration_secs: Set(None),
+                match_native_path: Set(None),
                 match_file_path: Set(Some(entry.file_path.clone())),
             }
             .insert(transaction)

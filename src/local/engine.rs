@@ -1419,25 +1419,47 @@ where
             .all(&transaction)
             .await?;
         for entry in entries {
-            let Some(source_path) = entry.match_file_path.as_deref() else {
-                continue;
+            let unsafe_match_path =
+                || anyhow::anyhow!("reauthorization source contains an unsafe playlist match path");
+            // The exact key an unresolved import kept (#258) moves with its
+            // root, and its display text is rebuilt from the moved path. A
+            // key that doesn't decode here names nothing on this platform and
+            // is left as it is.
+            let keyed = match entry.match_native_path.as_deref().map(native_path::decode) {
+                Some(Ok(source)) if path_is_descendant(&source, &request.old_path) => Some(
+                    retarget_descendant_path(&source, &request.old_path, &request.new_path)
+                        .ok_or_else(unsafe_match_path)?,
+                ),
+                _ => None,
             };
-            let source_path = Path::new(source_path);
-            if !path_is_descendant(source_path, &request.old_path) {
-                continue;
-            }
-            let destination =
-                retarget_descendant_path(source_path, &request.old_path, &request.new_path)
-                    .ok_or_else(|| {
-                        anyhow::anyhow!(
-                            "reauthorization source contains an unsafe playlist match path"
-                        )
-                    })?;
-            let destination = destination.to_str().ok_or_else(|| {
-                anyhow::anyhow!("reauthorization produced a non-UTF-8 playlist match path")
-            })?;
+            let (native, display) = if let Some(destination) = keyed {
+                let native = native_path::encode(&destination).map_err(|error| {
+                    anyhow::anyhow!(
+                        "reauthorization produced an unstorable playlist match path: {error}"
+                    )
+                })?;
+                (Some(native), native_path::display_text(&destination))
+            } else {
+                let Some(source_path) = entry.match_file_path.as_deref() else {
+                    continue;
+                };
+                let source_path = Path::new(source_path);
+                if !path_is_descendant(source_path, &request.old_path) {
+                    continue;
+                }
+                let destination =
+                    retarget_descendant_path(source_path, &request.old_path, &request.new_path)
+                        .ok_or_else(unsafe_match_path)?;
+                let destination = destination.to_str().ok_or_else(|| {
+                    anyhow::anyhow!("reauthorization produced a non-UTF-8 playlist match path")
+                })?;
+                (None, destination.to_string())
+            };
             let mut active: playlist_entry::ActiveModel = entry.into();
-            active.match_file_path = Set(Some(destination.to_string()));
+            if native.is_some() {
+                active.match_native_path = Set(native);
+            }
+            active.match_file_path = Set(Some(display));
             active.update(&transaction).await?;
         }
 
@@ -8966,6 +8988,60 @@ mod tests {
         assert_eq!(receipt.marker_identity, marker);
     }
 
+    /// An unresolved imported entry keeps its location's exact key (#258);
+    /// moving the root moves the key and rebuilds the display text from it,
+    /// and a key outside the root stays as it is.
+    #[tokio::test]
+    async fn root_reauthorization_moves_an_unresolved_entrys_native_key() {
+        let db = rename_test_database().await;
+        let old_root = directory_fixture_path("/legacy/Music");
+        let new_root = directory_fixture_path("/portal/Music");
+        let marker = test_marker_identity();
+        let stored_root = insert_reauthorization_root(&db, &old_root, &marker, true).await;
+        // Text with U+FFFD is never path evidence, so only the key can
+        // relink this entry later.
+        let inside = old_root.join("Album").join("Caf\u{FFFD}.flac");
+        let outside = directory_fixture_path("/elsewhere/Caf\u{FFFD}.flac");
+        let imported = |path: &Path| crate::local::playlist_io::ImportedTrack {
+            title: String::new(),
+            artist: String::new(),
+            album: String::new(),
+            file_path: Some(path.to_path_buf()),
+            duration_secs: None,
+        };
+        let manager = super::super::playlist_manager::PlaylistManager::new(db.clone());
+        let result = manager
+            .import_regular_playlist("Imported", &[imported(&inside), imported(&outside)])
+            .await
+            .expect("import before indexing");
+        assert_eq!(result.counts.unmatched, 2);
+        let entries = || async {
+            playlist_entry::Entity::find()
+                .filter(playlist_entry::Column::PlaylistId.eq(&result.playlist.id))
+                .order_by_asc(playlist_entry::Column::Position)
+                .all(&db)
+                .await
+                .expect("load playlist entries")
+        };
+        let before = entries().await;
+
+        let request =
+            RootReauthorizationRequest::new(Uuid::new_v4(), old_root.clone(), new_root.clone());
+        relocate_library_root_rows(&db, &request, Some(&stored_root), &marker, || async {
+            true
+        })
+        .await
+        .expect("relocate library root rows");
+
+        let after = entries().await;
+        let moved = new_root.join("Album").join("Caf\u{FFFD}.flac");
+        let mut expected = before[0].clone();
+        expected.match_native_path = Some(native_path::encode(&moved).expect("encode destination"));
+        expected.match_file_path = Some(native_path::display_text(&moved));
+        assert_eq!(after[0], expected, "only the location may change");
+        assert_eq!(after[1], before[1], "a key outside the root stays");
+    }
+
     #[tokio::test]
     async fn root_reauthorization_ignores_non_local_playlist_match_paths_defensively() {
         let db = rename_test_database().await;
@@ -8998,6 +9074,7 @@ mod tests {
             match_artist: Set("Remote artist".to_string()),
             match_album: Set(String::new()),
             match_duration_secs: Set(None),
+            match_native_path: Set(None),
             match_file_path: Set(Some(remote_match_path.to_string_lossy().into_owned())),
         }
         .insert(&db)
@@ -9520,6 +9597,7 @@ mod tests {
             match_artist: Set(String::new()),
             match_album: Set(String::new()),
             match_duration_secs: Set(None),
+            match_native_path: Set(None),
             match_file_path: Set(Some(
                 old_root.join("song.flac").to_string_lossy().into_owned(),
             )),

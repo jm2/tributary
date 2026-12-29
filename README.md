@@ -679,8 +679,9 @@ changes made while Tributary is closed, a renamed file is treated as a new track
 On Linux and other Unix systems a file name can contain bytes that aren't valid UTF-8, such as
 Latin-1 names copied from an older system. Tributary stores every name exactly as it is on disk,
 so these files are indexed, played, renamed and tag-edited like any other, and XSPF playlists
-export and import them losslessly. The track list shows the invalid bytes as `�`, so two such
-names can look the same there while staying separate tracks.
+export and import them losslessly. An imported entry for such a file that isn't in the library yet
+links to exactly that file once it is. The track list shows the invalid bytes as `�`, so two
+such names can look the same there while staying separate tracks.
 
 Earlier versions stored these names only approximately. When you upgrade, a track stored that way
 is kept with its rating, play count, history and playlist entries, but it can't be played and

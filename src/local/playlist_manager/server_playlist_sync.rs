@@ -1079,6 +1079,7 @@ async fn insert_server_snapshot_entries(
                 match_artist: Set(String::new()),
                 match_album: Set(String::new()),
                 match_duration_secs: Set(None),
+                match_native_path: Set(None),
                 match_file_path: Set(None),
             });
         }
@@ -2214,6 +2215,7 @@ mod tests {
             match_artist: Set("artist".to_string()),
             match_album: Set(String::new()),
             match_duration_secs: Set(None),
+            match_native_path: Set(None),
             match_file_path: Set(None),
         }
         .insert(&db)
