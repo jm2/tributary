@@ -171,9 +171,9 @@ After mapping, the path's bytes must equal one current track's native path (`tra
 decoded) byte for byte, so a different spelling of the same path, such as a doubled separator,
 matches nothing. Display text (`tracks.file_path`) is never compared: it shows a byte that is not
 valid UTF-8 as `�`, so another file whose name only displays alike could share it. Zero matches
-means unmatched. Multiple Rhythmbox song rows that collapse to the same mapped
-path are reported as a duplicate-location group and excluded from metadata planning; they are not
-merged heuristically.
+means unmatched. Multiple Rhythmbox song rows whose mapped paths have the same bytes are reported
+as a duplicate-location group and excluded from metadata planning; they are not merged
+heuristically. Two spellings of one path are not duplicates: the exact one can still match.
 
 Apply revalidates every relevant path-to-track result and the expected path, key, play count,
 last-played value, and rating of every referenced local row. It also rechecks incoming playlist
@@ -204,7 +204,10 @@ occurrence is retained in the same position as an unavailable local, path-only e
 fields are absent, metadata fingerprint fields are empty, `match_native_path` holds the exact key
 of the decoded/remapped path, and `match_file_path` holds its display text, which is exact when the
 name is valid UTF-8. Existing local reconciliation can later resolve that intent by exact key;
-there is no title/artist/duration fallback.
+there is no title/artist/duration fallback. The key is the one any imported entry keeps, and like
+the library's own keys it reads a doubled separator as one, so an entry spelled
+`/music//a.flac` can link to `/music/a.flac` once reconciled, although preview, which compares
+exact bytes, matched it to nothing. Metadata is never transferred that way.
 
 An invalid or non-local location cannot safely become path-only intent. It is reported and omitted;
 later retained entries keep their relative order but database positions are compacted. A queue
@@ -381,8 +384,8 @@ Preview detects an existing exact receipt, and Apply checks again before any mut
 semantic-and-policy retry returns `AlreadyApplied`, including after restart, and publishes no
 library refresh. Raw XML edits that do not change parsed semantics remain the same attempt.
 
-An importer that refused a location whose name is not valid UTF-8 recorded it as an issue. Since
-#258 such a location parses on Unix, so a profile that held one has new semantics and is a new
+An importer that refused a location whose name is not valid UTF-8 recorded it as an issue. Such a
+location parses on Unix since #258, so a profile that held one has new semantics and is a new
 attempt: its ratings, play counts and last-played values merge as above, play counts never
 decrease, and the playlists the earlier attempt created are reported as name conflicts and left
 unchanged. A profile whose names are all valid UTF-8 keeps its digest.

@@ -1028,7 +1028,9 @@ pub async fn prepare_rhythmbox_migration(
     let tracks_by_path = tracks_by_exact_native_path(&database_tracks);
     let mut expected_tracks = HashMap::<String, ExpectedTrackState>::new();
     let mut expected_path_matches = HashMap::<OsString, Option<String>>::new();
-    let mut mapped_source_tracks = HashMap::<PathBuf, Vec<usize>>::new();
+    // Grouped by exact bytes, as they are matched: `PathBuf` equality would
+    // make `/music//a.flac` a duplicate of `/music/a.flac`, and drop both.
+    let mut mapped_source_tracks = HashMap::<OsString, Vec<usize>>::new();
     let mut retained_mapped_path_bytes = 0usize;
 
     for (index, source) in import.tracks.iter().enumerate() {
@@ -1037,15 +1039,27 @@ pub async fn prepare_rhythmbox_migration(
             source.location.as_path(),
             &mut retained_mapped_path_bytes,
         )?;
-        mapped_source_tracks.entry(mapped).or_default().push(index);
+        mapped_source_tracks
+            .entry(mapped.into_os_string())
+            .or_default()
+            .push(index);
     }
 
     let mut track_updates = Vec::new();
-    let mut mapped_paths: Vec<PathBuf> = mapped_source_tracks.keys().cloned().collect();
-    mapped_paths.sort();
+    let mut mapped_paths: Vec<PathBuf> = mapped_source_tracks
+        .keys()
+        .cloned()
+        .map(PathBuf::from)
+        .collect();
+    // Report order is path order, as before; two spellings of one path
+    // follow in byte order.
+    mapped_paths.sort_by(|left, right| {
+        left.cmp(right)
+            .then_with(|| left.as_os_str().cmp(right.as_os_str()))
+    });
     for mapped_path in mapped_paths {
         let source_indices = mapped_source_tracks
-            .get(&mapped_path)
+            .get(mapped_path.as_os_str())
             .expect("mapped path was collected from this map");
         // Exact bytes, as the text was compared before #258: `PathBuf`
         // equality would treat `/music//a.flac` as `/music/a.flac`.
@@ -2363,6 +2377,46 @@ mod tests {
         assert_eq!(request.summary().unmatched_tracks, 1);
         assert_eq!(request.summary().playlist_entries_matched, 0);
         assert_eq!(request.summary().playlist_entries_unmatched, 1);
+    }
+
+    /// Locations are grouped as they are matched, by exact bytes, so a second
+    /// spelling of a track's path is no duplicate of the exact one: the exact
+    /// one still updates its track, and the other matches nothing.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_second_spelling_of_a_path_is_no_duplicate_of_the_exact_one() {
+        let db = database().await;
+        let wanted = path_with_name(b"caf\xe9.flac");
+        seed_track_at_native_path(&db, "wanted", &wanted).await;
+        let exact = file_uri(&wanted);
+        let doubled = exact.replacen("/music/", "/music//", 1);
+        let rhythmdb = format!(
+            "<rhythmdb version=\"2.0\"><entry type=\"song\"><location>{exact}</location><play-count>9</play-count></entry><entry type=\"song\"><location>{doubled}</location><play-count>4</play-count></entry></rhythmdb>"
+        );
+        let import =
+            parse_rhythmbox_documents(rhythmdb.as_bytes(), None, RhythmboxImportLimits::default())
+                .unwrap();
+        assert_eq!(import.tracks.len(), 2);
+        let request = prepare_rhythmbox_migration(&db, import, RhythmboxMigrationPolicy::default())
+            .await
+            .unwrap();
+        assert_eq!(
+            request.summary(),
+            &RhythmboxMigrationSummary {
+                source_tracks: 2,
+                matched_tracks: 1,
+                unmatched_tracks: 1,
+                play_counts_to_update: 1,
+                ..RhythmboxMigrationSummary::default()
+            }
+        );
+        apply_rhythmbox_migration(&db, &request).await.unwrap();
+        let updated = track::Entity::find_by_id("wanted")
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(updated.play_count, 9);
     }
 
     /// Display text can't show that a matched track's name changed to one
