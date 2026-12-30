@@ -666,7 +666,6 @@ rhythmbox_migration:
     none: "なし"
     omitted: "ほか %{count} 項目を省略"
     empty_name: "（名前なし）"
-    non_unicode_path: "（パスを表示できません）"
     document:
       rhythmdb: "rhythmdb.xml"
       playlists: "playlists.xml"

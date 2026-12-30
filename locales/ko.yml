@@ -666,7 +666,6 @@ rhythmbox_migration:
     none: "없음"
     omitted: "추가 항목 %{count}개 생략"
     empty_name: "(빈 이름)"
-    non_unicode_path: "(경로를 표시할 수 없음)"
     document:
       rhythmdb: "rhythmdb.xml"
       playlists: "playlists.xml"

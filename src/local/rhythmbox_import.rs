@@ -5,6 +5,7 @@
 //! plan input. Only decoded, absolute local `file:` locations cross this
 //! boundary; rejected locations are represented by typed, content-free issues.
 
+use std::borrow::Cow;
 use std::fmt;
 use std::path::{Component, Path, PathBuf};
 
@@ -126,7 +127,10 @@ impl fmt::Debug for RhythmboxRating {
     }
 }
 
-/// A decoded, absolute, UTF-8 local path from a `file:` URI.
+/// A decoded, absolute local path from a `file:` URI.
+///
+/// On Unix its name may hold any bytes but NUL, as file names there can
+/// (#258); elsewhere names are Unicode, and so is the path.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct RhythmboxFileLocation(PathBuf);
 
@@ -134,6 +138,25 @@ impl RhythmboxFileLocation {
     #[must_use]
     pub(crate) fn as_path(&self) -> &Path {
         &self.0
+    }
+
+    /// The exact bytes of the path: on Unix its native bytes, which are its
+    /// text when the name is valid UTF-8, and elsewhere its text.
+    #[must_use]
+    pub(crate) fn exact_bytes(&self) -> Cow<'_, [u8]> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+
+            Cow::Borrowed(self.0.as_os_str().as_bytes())
+        }
+        #[cfg(not(unix))]
+        {
+            match self.0.to_string_lossy() {
+                Cow::Borrowed(text) => Cow::Borrowed(text.as_bytes()),
+                Cow::Owned(text) => Cow::Owned(text.into_bytes()),
+            }
+        }
     }
 }
 
@@ -1531,11 +1554,17 @@ fn parse_file_location(value: &str) -> Result<RhythmboxFileLocation, RhythmboxLo
     {
         return Err(RhythmboxLocationIssue::ParentTraversal);
     }
-    let path_text = path.to_str().ok_or(RhythmboxLocationIssue::NotUtf8)?;
-    if path_text.contains('\0') {
+    // On Unix a name is bytes, and the native path key keeps any of them but
+    // NUL, so a name that is not valid UTF-8 is admitted (#258). Elsewhere
+    // names are Unicode, so a location that is not never named a file there.
+    if cfg!(not(unix)) && path.to_str().is_none() {
+        return Err(RhythmboxLocationIssue::NotUtf8);
+    }
+    let location = RhythmboxFileLocation(path);
+    if location.exact_bytes().contains(&0) {
         return Err(RhythmboxLocationIssue::ContainsNul);
     }
-    Ok(RhythmboxFileLocation(path))
+    Ok(location)
 }
 
 fn validate_decoded_path_text(path: &str) -> Result<(), RhythmboxLocationIssue> {
@@ -1562,9 +1591,11 @@ fn validate_decoded_path_text(path: &str) -> Result<(), RhythmboxLocationIssue> 
     if decoded.contains(&0) {
         return Err(RhythmboxLocationIssue::ContainsNul);
     }
-    std::str::from_utf8(&decoded)
-        .map(|_| ())
-        .map_err(|_| RhythmboxLocationIssue::NotUtf8)
+    // See `parse_file_location`: only on Unix may a name be other than UTF-8.
+    if cfg!(not(unix)) && std::str::from_utf8(&decoded).is_err() {
+        return Err(RhythmboxLocationIssue::NotUtf8);
+    }
+    Ok(())
 }
 
 const fn hex_value(byte: u8) -> u8 {
@@ -1687,7 +1718,7 @@ fn push_issue(
 fn retained_text_bytes(import: &RhythmboxImport) -> Option<usize> {
     let mut total = 0usize;
     for track in &import.tracks {
-        checked_add_text(&mut total, track.location.as_path().to_str()?.len())?;
+        checked_add_text(&mut total, track.location.exact_bytes().len())?;
     }
     for playlist in &import.playlists {
         checked_add_text(&mut total, playlist.name.len())?;
@@ -1695,7 +1726,7 @@ fn retained_text_bytes(import: &RhythmboxImport) -> Option<usize> {
             RhythmboxPlaylistKind::Static(entries) | RhythmboxPlaylistKind::Queue(entries) => {
                 for entry in entries {
                     if let Some(location) = &entry.location {
-                        checked_add_text(&mut total, location.as_path().to_str()?.len())?;
+                        checked_add_text(&mut total, location.exact_bytes().len())?;
                     }
                 }
             }
@@ -1757,10 +1788,10 @@ fn semantic_digest(import: &RhythmboxImport, playlists_present: bool) -> Rhythmb
     encoder.count(b"tracks", tracks.len());
     for track in tracks {
         encoder.marker(b"track");
-        encoder.field(
-            b"location",
-            track.location.as_path().to_string_lossy().as_bytes(),
-        );
+        // Exact bytes, so names that differ only in bytes that are not valid
+        // UTF-8 never share a digest. For a valid UTF-8 name they are its text,
+        // as before #258, so a snapshot already applied keeps its digest.
+        encoder.field(b"location", &track.location.exact_bytes());
         encoder.optional_u64(b"rating", track.rating.map(|rating| rating.0));
         encoder.optional_u64(b"play-count", track.play_count.map(u64::from));
         encoder.optional_u64(b"last-played", track.last_played_unix_seconds);
@@ -1846,10 +1877,7 @@ fn encode_playlist_entries(encoder: &mut SemanticEncoder, entries: &[RhythmboxPl
     encoder.count(b"entries", entries.len());
     for entry in entries {
         match &entry.location {
-            Some(location) => encoder.field(
-                b"entry-location",
-                location.as_path().to_string_lossy().as_bytes(),
-            ),
+            Some(location) => encoder.field(b"entry-location", &location.exact_bytes()),
             None => encoder.marker(b"entry-invalid-location"),
         }
     }
@@ -2401,6 +2429,95 @@ mod tests {
         let debug = format!("{parsed:?}");
         assert!(!debug.contains("music"));
         assert!(!debug.contains("server"));
+    }
+
+    /// On Unix a name is bytes, so a location naming a file whose name is not
+    /// valid UTF-8 keeps exactly those bytes (#258). Names that display alike
+    /// stay apart, in the parse and in the snapshot digest, and a name that
+    /// really holds U+FFFD is a third, different name.
+    #[cfg(unix)]
+    #[test]
+    fn a_location_that_is_not_utf8_keeps_its_exact_bytes() {
+        use std::os::unix::ffi::OsStrExt;
+
+        let names: [(&str, &[u8]); 3] = [
+            ("caf%E9.flac", b"caf\xe9.flac"),
+            ("caf%E8.flac", b"caf\xe8.flac"),
+            ("caf%EF%BF%BD.flac", "caf\u{FFFD}.flac".as_bytes()),
+        ];
+        let mut digests = Vec::new();
+        for (escaped, bytes) in names {
+            let parsed = parse_db(&song(&local_uri(&format!("music/{escaped}")), "")).unwrap();
+            assert!(parsed.issues.is_empty(), "{escaped} is admitted");
+            assert_eq!(parsed.tracks.len(), 1);
+            let location = &parsed.tracks[0].location;
+            let expected = [b"/music/".as_slice(), bytes].concat();
+            assert_eq!(location.as_path().as_os_str().as_bytes(), expected);
+            assert_eq!(&*location.exact_bytes(), expected);
+            digests.push(parsed.semantic_digest);
+        }
+        assert_ne!(digests[0], digests[1]);
+        assert_ne!(digests[0], digests[2]);
+        assert_ne!(digests[1], digests[2]);
+
+        // Bytes that only an over-long UTF-8 decoder would read as `.` are
+        // an ordinary name to the file system, never a parent directory.
+        let overlong = parse_db(&song(&local_uri("music/%C0%AE%C0%AE/a.flac"), "")).unwrap();
+        assert!(overlong.issues.is_empty());
+        assert!(overlong.tracks[0]
+            .location
+            .as_path()
+            .components()
+            .all(|component| !matches!(component, Component::ParentDir)));
+        assert_eq!(
+            overlong.tracks[0].location.as_path().as_os_str().as_bytes(),
+            b"/music/\xc0\xae\xc0\xae/a.flac"
+        );
+
+        // Admitting such bytes admits nothing else: NUL and an escaped
+        // parent directory are still refused beside them.
+        let refused = parse_db(
+            &[
+                song(&local_uri("music/caf%E9%00.flac"), ""),
+                song(&local_uri("music/%E9/%2e%2e/private"), ""),
+            ]
+            .concat(),
+        )
+        .unwrap();
+        assert!(refused.tracks.is_empty());
+        assert_eq!(
+            refused.issues[0].kind,
+            RhythmboxImportIssueKind::InvalidLocation(RhythmboxLocationIssue::ContainsNul)
+        );
+        assert_eq!(
+            refused.issues[1].kind,
+            RhythmboxImportIssueKind::InvalidLocation(RhythmboxLocationIssue::ParentTraversal)
+        );
+    }
+
+    /// Where names are Unicode, a location that is not never named a file.
+    #[cfg(not(unix))]
+    #[test]
+    fn a_location_that_is_not_utf8_is_refused_where_names_are_unicode() {
+        let parsed = parse_db(&song(&local_uri("music/caf%E9.flac"), "")).unwrap();
+        assert!(parsed.tracks.is_empty());
+        assert_eq!(
+            parsed.issues[0].kind,
+            RhythmboxImportIssueKind::InvalidLocation(RhythmboxLocationIssue::NotUtf8)
+        );
+    }
+
+    /// A snapshot whose names are all valid UTF-8 keeps the digest it had
+    /// before #258, so a receipt for it still says it was applied. The field
+    /// is still that name's text.
+    #[test]
+    fn a_unicode_location_digests_as_its_text() {
+        let parsed = parse_db(&song(&local_uri("music/caf\u{e9}.flac"), "")).unwrap();
+        let location = &parsed.tracks[0].location;
+        assert_eq!(
+            &*location.exact_bytes(),
+            location.as_path().to_str().unwrap().as_bytes()
+        );
     }
 
     #[test]

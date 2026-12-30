@@ -119,7 +119,7 @@ The v1 resource ceilings are:
 | One retained text/name/attribute value | 256 KiB |
 | Total retained decoded text | 128 MiB |
 | Item-level issues | 100,000 |
-| One root or mapped path | 64 KiB of UTF-8 |
+| One root or mapped path | 64 KiB |
 | Planner mapped-path budget | 128 MiB, charged per valid song and considered static occurrence |
 
 Checked arithmetic enforces all ceilings. A structural, document, or resource-limit failure rejects
@@ -140,7 +140,8 @@ A location is accepted only when it:
 
 - parses as a `file:` URI with an empty authority or `localhost`;
 - has no credentials, port, query, or fragment;
-- has valid percent escapes and decodes to an absolute, UTF-8 path for the running platform; and
+- has valid percent escapes and decodes to an absolute path for the running platform: on Unix
+  any bytes, as file names there can be, and elsewhere valid UTF-8; and
 - contains no NUL or parent-traversal component, including traversal hidden by percent-encoded
   dots or separators.
 
@@ -150,7 +151,7 @@ alternate-root search.
 
 An optional remap consists of two different absolute UTF-8 paths whose raw retained spelling
 contains no `.` or `..` path segment; even an interior or trailing dot segment that the platform
-would normalize away is rejected. Each root and mapped result is limited to 64 KiB of UTF-8, and
+would normalize away is rejected. Each root and mapped result is limited to 64 KiB, and
 each valid parsed song, plus each valid occurrence in a conflict-free static playlist considered
 for creation, is charged against the plan's checked 128 MiB mapped-path budget before another clone
 is retained. Queues, invalid occurrences, and playlists already skipped for a name conflict retain
@@ -166,12 +167,15 @@ else:
 The mapping is lexical, component-aware, and applied once. It is not inferred and the destination
 is not silently rewritten to a configured library root.
 
-After mapping, the platform path string must equal one current `tracks.file_path` value byte for
-byte. Zero matches means unmatched. Multiple Rhythmbox song rows that collapse to the same mapped
-path are reported as a duplicate-location group and excluded from metadata planning; they are not
-merged heuristically.
+After mapping, the path's bytes must equal one current track's native path (`tracks.native_path`,
+decoded) byte for byte, so a different spelling of the same path, such as a doubled separator,
+matches nothing. Display text (`tracks.file_path`) is never compared: it shows a byte that is not
+valid UTF-8 as `�`, so another file whose name only displays alike could share it. Zero matches
+means unmatched. Multiple Rhythmbox song rows whose mapped paths have the same bytes are reported
+as a duplicate-location group and excluded from metadata planning; they are not merged
+heuristically. Two spellings of one path are not duplicates: the exact one can still match.
 
-Apply revalidates every relevant path-to-track result and the expected path, play count,
+Apply revalidates every relevant path-to-track result and the expected path, key, play count,
 last-played value, and rating of every referenced local row. It also rechecks incoming playlist
 names. If that relevant current state no longer equals the preview evidence at Apply, the request
 returns `Stale` instead of silently changing the plan. A change reverted exactly before Apply is
@@ -197,9 +201,13 @@ For each created static playlist, the importer preserves:
 
 An exactly matched occurrence stores the local source and track identity. A valid but unmatched
 occurrence is retained in the same position as an unavailable local, path-only entry: both track-ID
-fields are absent, metadata fingerprint fields are empty, and `match_file_path` contains the exact
-decoded/remapped path. Existing local reconciliation can later resolve that intent by exact path;
-there is no title/artist/duration fallback.
+fields are absent, metadata fingerprint fields are empty, `match_native_path` holds the exact key
+of the decoded/remapped path, and `match_file_path` holds its display text, which is exact when the
+name is valid UTF-8. Existing local reconciliation can later resolve that intent by exact key;
+there is no title/artist/duration fallback. The key is the one any imported entry keeps, and like
+the library's own keys it reads a doubled separator as one, so an entry spelled
+`/music//a.flac` can link to `/music/a.flac` once reconciled, although preview, which compares
+exact bytes, matched it to nothing. Metadata is never transferred that way.
 
 An invalid or non-local location cannot safely become path-only intent. It is reported and omitted;
 later retained entries keep their relative order but database positions are compacted. A queue
@@ -347,6 +355,8 @@ bytes. The canonical encoding:
 - distinguishes present from absent `playlists.xml`;
 - sorts song records by decoded location and parsed metadata, so irrelevant source record order is
   ignored while duplicate rows remain represented;
+- encodes each location as the exact bytes of its decoded path, which for a valid UTF-8 name are
+  its text, so names that differ only in bytes that are not valid UTF-8 stay different;
 - preserves playlist order, kind, names, static/queue occurrence order and duplicates, automatic
   query structure, and typed issue ordinals/reasons; and
 - excludes valid membership-inert `show-browser`, `browser-position`, and `search-type` playlist
@@ -373,6 +383,12 @@ lossless downgrade impossible, so it is refused without deleting data.
 Preview detects an existing exact receipt, and Apply checks again before any mutation. An exact
 semantic-and-policy retry returns `AlreadyApplied`, including after restart, and publishes no
 library refresh. Raw XML edits that do not change parsed semantics remain the same attempt.
+
+An importer that refused a location whose name is not valid UTF-8 recorded it as an issue. Such a
+location parses on Unix since #258, so a profile that held one has new semantics and is a new
+attempt: its ratings, play counts and last-played values merge as above, play counts never
+decrease, and the playlists the earlier attempt created are reported as name conflicts and left
+unchanged. A profile whose names are all valid UTF-8 keeps its digest.
 
 Because the receipt proves that the safe subset committed, resolving a previously reported item
 only in Tributary's local database does not make the same attempt run again. A new import attempt
@@ -428,7 +444,8 @@ are private. Actionable details may appear in the local preview, while imported 
 path-only intent, and metadata necessarily appear in the ordinary library tables. Migration does
 not write a temporary report or a second provenance copy. The preview renders control and
 bidirectional-control
-characters as visible Unicode escapes so private names and paths cannot spoof surrounding UI text.
+characters as visible Unicode escapes so private names and paths cannot spoof surrounding UI text,
+and shows a path byte that is not valid UTF-8 as `�`, as the library does.
 
 Migration model and error `Debug` implementations redact paths, names, query text, metadata values,
 prepared operations, digest bytes, and underlying storage details while preserving the internal

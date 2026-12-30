@@ -666,7 +666,6 @@ rhythmbox_migration:
     none: "無"
     omitted: "另有 %{count} 項已省略"
     empty_name: "（空白名稱）"
-    non_unicode_path: "（無法顯示路徑）"
     document:
       rhythmdb: "rhythmdb.xml"
       playlists: "playlists.xml"

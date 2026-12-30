@@ -675,7 +675,6 @@ rhythmbox_migration:
     none: "None"
     omitted: "%{count} additional items omitted"
     empty_name: "(empty name)"
-    non_unicode_path: "(path cannot be displayed)"
     document:
       rhythmdb: "rhythmdb.xml"
       playlists: "playlists.xml"

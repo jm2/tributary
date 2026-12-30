@@ -23,7 +23,7 @@ GitHub.
 
 | ID | Issue | Scope | State |
 | --- | --- | --- | --- |
-| R11 | [#258](https://github.com/jm2/tributary/issues/258) | Non-UTF-8 local file names | Lossless native path key, a migration that keeps rows it can't prove, and lossless XSPF are implemented (replacing #410's refusal); see the [design status](native-path-authority-design.md#0-implementation-status). A persisted native locator for unmatched imported entries and non-UTF-8 Rhythmbox locations remain |
+| R11 | [#258](https://github.com/jm2/tributary/issues/258) | Non-UTF-8 local file names | Lossless native path key, a migration that keeps rows it can't prove, and lossless XSPF are implemented (replacing #410's refusal); see the [design status](native-path-authority-design.md#0-implementation-status). An exact native locator for unresolved imported entries and lossless Rhythmbox locations are implemented too. Library and remap roots must still be valid UTF-8, and an original hidden by an interrupted tag save is put back only from a name of at most 92 bytes |
 | P2.1-B | [#50](https://github.com/jm2/tributary/issues/50) | Last.fm scrobbling | LF1 (#289), LF2 (#305), LF3 (#308) merged; #335 and #337 fixed (#391). LF4 (packaged credentials, live acceptance) and [#336](https://github.com/jm2/tributary/issues/336) (local-library attribution, after LF4) open |
 | P2.4-F | — | Chromecast IPv6 media | Merged (#174, #278); a check against a real IPv6 receiver is pending |
 | P3.3-B | — | Queue every file from a multi-file OS open | Blocked on a product decision |
