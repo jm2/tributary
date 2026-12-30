@@ -77,7 +77,9 @@ fn open_preferences(window: &gtk::Window) {
     }
 }
 
-#[cfg(test)]
+// Called only from the GTK widget-test runner in `browser.rs`, which doesn't
+// run on macOS, so these are gated as it is.
+#[cfg(all(test, not(target_os = "macos")))]
 pub mod widget_tests {
     use super::*;
     use std::cell::Cell;
