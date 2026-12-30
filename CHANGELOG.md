@@ -72,6 +72,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   message bus, which the tray icon and the system keyring use, when another program sends it a
   malformed message. Updated the D-Bus library to fix this published flaw (RUSTSEC-2026-0724).
   Last.fm sign-ins and passwords saved in the keyring before the update stay readable.
+- **Desktop message bus on Linux, again** — Another program on the desktop's message bus can no
+  longer cut Tributary off from it, or make it use up memory, with one message. Updated the D-Bus
+  library again to fix a second published flaw (RUSTSEC-2026-0740).
 
 ## [0.8.0] — 2026-12-24
 

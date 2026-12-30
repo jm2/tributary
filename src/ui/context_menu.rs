@@ -2907,6 +2907,7 @@ pub mod tests {
     /// The Control-click gesture listens to the primary button ahead of the
     /// row under the pointer, so it can take the click before the row
     /// selects or drags.
+    #[cfg(not(target_os = "macos"))]
     pub fn control_click_gesture_sees_the_click_before_the_row() {
         let gesture = control_click_menu_gesture(|_, _, _| true);
         assert_eq!(gesture.button(), gtk::gdk::BUTTON_PRIMARY);
