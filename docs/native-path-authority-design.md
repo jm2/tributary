@@ -87,8 +87,7 @@ What ships:
   build device names from tags as Unicode text, which FAT and exFAT store as
   valid UTF-16; a quarantined track counts as unavailable. Download writes
   files named from server metadata, which are always Unicode, and needs no
-  change. Rhythmbox migration matches a location only against a track whose
-  exact native path is that text. A tag save hides the original under a
+  change. A tag save hides the original under a
   quarantine name (`root_authority::quarantine_name`) that keeps a short leaf
   byte for byte, so when a save is interrupted the next scan puts the
   original back under its exact name; the limits are under "Not done".
@@ -104,6 +103,21 @@ What ships:
   UTF-8, which import used to drop when nothing matched, is kept. It, and an
   entry for a real name that contains U+FFFD, relink to exactly their file
   once it is indexed, never to another whose name displays alike.
+- **Rhythmbox locations (§6.3, §10).** On Unix a `file:` location keeps the
+  exact bytes it decodes to, so a name that is not valid UTF-8 is imported
+  like any other; NUL, parent traversal and every other refusal stand.
+  Migration compares a location's exact bytes with each track's decoded
+  `tracks.native_path`, never display text, so it can't match another file
+  whose name displays alike; as before, a different spelling of the same
+  path, such as a doubled separator, matches nothing. Apply reverifies those
+  matches and each matched track's key. A
+  static-playlist entry that matches nothing is stored as an unresolved XSPF
+  entry is, with its key and display text; one that matches keeps no key and
+  follows its track. Location fields of the snapshot digest are the exact
+  bytes, which are the old text for a valid UTF-8 name, so a profile with only
+  such names keeps its digest and its receipt. On Windows a location is still
+  refused unless it decodes to valid UTF-8, which every name there is.
+  Remap roots, like library roots, must still be valid UTF-8.
 
 Where it departs from the contract, and why:
 
@@ -142,7 +156,6 @@ Where it departs from the contract, and why:
 
 Not done:
 
-- Rhythmbox import still refuses a location that is not valid UTF-8 (§10).
 - An original hidden by an interrupted tag save is put back only from a
   quarantine name that keeps its whole leaf (at most 92 bytes) and, when that
   leaf is valid UTF-8, holds no U+FFFD: builds before #258 spelled a name that
@@ -886,11 +899,10 @@ native-scheme := "unix" | "windows-utf16le" | "portable-utf8"
   exact identity when it reappears; the lossy U+FFFD display locator that the
   old flow discarded at import time can never provide this (covered by the
   Test 10 reconciliation fixture).
-- **Rhythmbox import/migration** currently refuse non-UTF-8 locations
+- **Rhythmbox import/migration** used to refuse non-UTF-8 locations
   (`rhythmbox_import.rs:1534`). Under this contract a non-UTF-8 Rhythmbox
-  location becomes representable; the exact scope (accept losslessly vs. keep
-  refusing and diagnose) is a follow-up decision recorded in §10. Until then
-  the refusal stands and is documented, never silently lossy.
+  location becomes representable. Decided in R11d (§10): on Unix it is
+  accepted losslessly and matched by its exact native bytes; see §0.
 
 ### 6.4 Display and search
 
@@ -1185,8 +1197,8 @@ safe alone, not only the final architecture.
   This contract refuses a non-UTF-8 root and keeps roots valid-UTF-8. Whether to
   later give roots a native key is a root/scanner-owner decision, explicitly out
   of scope here.
-- **Rhythmbox non-UTF-8.** Accept losslessly or keep the documented refusal —
-  decide during R11d.
+- **Rhythmbox non-UTF-8.** Decided in R11d: accepted losslessly on Unix and
+  matched by its exact native bytes (§0, "Rhythmbox locations").
 - **R1 / #248 interface.** The exact field/function through which the decoded
   native path and the content revision cross into tag-write authority is owned
   by R1; R11 supplies the locator and will not duplicate R1's revision logic.
@@ -1683,7 +1695,7 @@ entries below name the legacy identifier as it exists at the design commit.
 | `resolver.rs:353` | playback `PathBuf::from(file_path)` | decode `native_path` |
 | `playlist_io.rs:89,732,754-766` | XSPF location encode/decode | lossless mapping |
 | `playlist_io.rs:591-700` | import match index | native key, then fingerprint |
-| `rhythmbox_import.rs:1534` | non-UTF-8 refusal | R11d decision |
+| `rhythmbox_import.rs:1534` | non-UTF-8 refusal | lossless on Unix (R11d) |
 | `rhythmbox_migration.rs:1026-1264` | path string matching | native key |
 | `ui/window.rs:4622-4624` | display-URI tag target | id-keyed lookup |
 | `ui/context_menu.rs:1349-1354` | display-URI tag target | id-keyed lookup |

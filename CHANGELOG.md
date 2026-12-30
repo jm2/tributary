@@ -57,7 +57,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **File names that aren't valid UTF-8** — Audio files whose names contain bytes that aren't valid
   UTF-8, such as Latin-1 names from an older system, are now indexed, played, renamed, tag-edited
   and copied to devices, and XSPF playlists export and import them exactly. Two such names that look
-  alike stay separate tracks. If a tag save on such a file is interrupted, the next scan puts the
+  alike stay separate tracks. Importing from Rhythmbox now brings in their ratings, play counts and
+  playlist entries too, instead of reporting them as not valid Unicode. A profile you already
+  imported can be imported again to add them; the playlists that import made are reported as already
+  present and left as they are. If a tag save on such a file is interrupted, the next scan puts the
   original back under its exact name, when that name is at most 92 bytes long; a longer one stays
   hidden until you move it back by hand, and its track loses its rating and play history. An
   imported playlist entry for such a file that isn't in the library yet is kept, and links to

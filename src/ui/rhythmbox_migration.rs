@@ -1282,11 +1282,11 @@ fn escaped_name(name: &str) -> String {
     }
 }
 
+/// A report path as text: exact when it is valid UTF-8, otherwise with each
+/// byte sequence that is not shown as U+FFFD, as the library shows such a name
+/// (#258). It only labels the path; matching never reads it.
 fn escaped_path(path: &Path) -> String {
-    path.to_str().map_or_else(
-        || rust_i18n::t!("rhythmbox_migration.report.non_unicode_path").into_owned(),
-        escape_private_text,
-    )
+    escape_private_text(&crate::local::native_path::display_text(path))
 }
 
 fn escape_private_text(text: &str) -> String {
@@ -2026,6 +2026,17 @@ mod tests {
         assert_eq!(escape_private_text("Björk/東京.flac"), "Björk/東京.flac");
     }
 
+    /// A report path whose name is not valid UTF-8 is shown as the library
+    /// shows it (#258), and its controls are still escaped.
+    #[cfg(unix)]
+    #[test]
+    fn a_report_path_that_is_not_utf8_shows_a_replacement_character() {
+        use std::os::unix::ffi::OsStrExt;
+
+        let path = Path::new(std::ffi::OsStr::from_bytes(b"/music/caf\xe9\n.flac"));
+        assert_eq!(escaped_path(path), "/music/caf\u{FFFD}\\u{000A}.flac");
+    }
+
     #[test]
     fn report_render_model_debug_is_count_only() {
         let private = "private/path/playlist";
@@ -2046,7 +2057,7 @@ mod tests {
         let expected = code_localization_keys();
         assert_eq!(
             expected.len(),
-            125,
+            124,
             "migration localization inventory changed"
         );
         let english = migration_catalog("en");

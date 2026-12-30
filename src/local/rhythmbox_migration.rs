@@ -6,6 +6,7 @@
 //! evidence before one all-or-nothing transaction.
 
 use std::collections::{HashMap, HashSet};
+use std::ffi::OsString;
 use std::fmt;
 use std::path::{Component, Path, PathBuf};
 
@@ -21,6 +22,7 @@ use crate::db::entities::rhythmbox_import_receipt::{
 };
 use crate::db::entities::{playlist, playlist_entry, rhythmbox_import_receipt, track};
 
+use super::native_path;
 use super::rhythmbox_import::{
     RhythmboxDocument, RhythmboxImport, RhythmboxImportIssue, RhythmboxImportIssueKind,
     RhythmboxLocationIssue, RhythmboxNumericField, RhythmboxPlaylistKind, RhythmboxRating,
@@ -220,10 +222,8 @@ fn retain_bounded_mapped_path(
     retained_path_bytes: &mut usize,
 ) -> Result<PathBuf, RhythmboxMigrationError> {
     let mapped = policy.map_path(path);
-    let bytes = mapped
-        .to_str()
-        .ok_or(RhythmboxMigrationError::InvalidSnapshot)?
-        .len();
+    // A name below a root need not be UTF-8 (#258), so count its bytes.
+    let bytes = mapped.as_os_str().len();
     if bytes > RHYTHMBOX_MIGRATION_PATH_BYTE_LIMIT {
         return Err(RhythmboxMigrationError::LimitExceeded);
     }
@@ -872,13 +872,16 @@ impl From<sea_orm::DbErr> for RhythmboxMigrationError {
 struct ExpectedTrackState {
     id: String,
     file_path: String,
+    native_path: Option<Vec<u8>>,
     play_count: i32,
     last_played_at_ms: Option<i64>,
     rating: Option<i32>,
 }
 
+/// The track, if any, whose native path was exactly `path` when the
+/// migration was prepared.
 struct ExpectedPathMatch {
-    file_path: String,
+    path: OsString,
     track_id: Option<String>,
 }
 
@@ -894,9 +897,14 @@ struct PreparedTrackUpdate {
     rating: Option<i32>,
 }
 
+/// A static-playlist entry, stored as an imported XSPF entry is (#258): one
+/// that matched a track keeps its location's text only when that is exact,
+/// and one that matched none keeps the display text it shows and the exact
+/// key it can relink by later.
 struct PreparedPlaylistEntry {
     track_id: Option<String>,
-    file_path: String,
+    match_file_path: Option<String>,
+    match_native_path: Option<Vec<u8>>,
 }
 
 enum PreparedPlaylistKind {
@@ -1017,9 +1025,9 @@ pub async fn prepare_rhythmbox_migration(
     }
 
     let database_tracks = track::Entity::find().all(db).await?;
-    let tracks_by_path = tracks_by_exact_path_text(&database_tracks);
+    let tracks_by_path = tracks_by_exact_native_path(&database_tracks);
     let mut expected_tracks = HashMap::<String, ExpectedTrackState>::new();
-    let mut expected_path_matches = HashMap::<String, Option<String>>::new();
+    let mut expected_path_matches = HashMap::<OsString, Option<String>>::new();
     let mut mapped_source_tracks = HashMap::<PathBuf, Vec<usize>>::new();
     let mut retained_mapped_path_bytes = 0usize;
 
@@ -1039,23 +1047,14 @@ pub async fn prepare_rhythmbox_migration(
         let source_indices = mapped_source_tracks
             .get(&mapped_path)
             .expect("mapped path was collected from this map");
-        let Some(mapped_path_text) = mapped_path.to_str() else {
-            for source_index in source_indices {
-                summary.unmatched_tracks += 1;
-                report
-                    .unmatched_tracks
-                    .push(RhythmboxUnmatchedTrackDetail {
-                        source_ordinal: import.tracks[*source_index].source_ordinal,
-                        path: mapped_path.clone(),
-                    })?;
-            }
-            continue;
-        };
+        // Exact bytes, as the text was compared before #258: `PathBuf`
+        // equality would treat `/music//a.flac` as `/music/a.flac`.
+        let mapped_path_bytes = mapped_path.as_os_str();
         expected_path_matches
-            .entry(mapped_path_text.to_string())
+            .entry(mapped_path_bytes.to_os_string())
             .or_insert_with(|| {
                 tracks_by_path
-                    .get(mapped_path_text)
+                    .get(mapped_path_bytes)
                     .map(|track| track.id.clone())
             });
         if source_indices.len() != 1 {
@@ -1072,7 +1071,7 @@ pub async fn prepare_rhythmbox_migration(
             continue;
         }
         let source = &import.tracks[source_indices[0]];
-        let Some(target) = tracks_by_path.get(mapped_path_text).copied() else {
+        let Some(target) = tracks_by_path.get(mapped_path_bytes).copied() else {
             summary.unmatched_tracks += 1;
             report
                 .unmatched_tracks
@@ -1244,7 +1243,9 @@ pub async fn prepare_rhythmbox_migration(
                         location.as_path(),
                         &mut retained_mapped_path_bytes,
                     )?;
-                    let Some(file_path) = mapped.to_str().map(str::to_string) else {
+                    // A path with no key (a bare root) can be stored as no
+                    // entry; any path that names a track has one.
+                    let Ok(native_key) = native_path::encode(&mapped) else {
                         summary.playlist_entries_invalid += 1;
                         report.invalid_static_occurrences.push(
                             RhythmboxInvalidStaticOccurrenceDetail {
@@ -1254,15 +1255,20 @@ pub async fn prepare_rhythmbox_migration(
                         )?;
                         continue;
                     };
-                    let track_id = tracks_by_path.get(file_path.as_str()).map(|track| {
+                    let track_id = tracks_by_path.get(mapped.as_os_str()).map(|track| {
                         expected_tracks
                             .entry(track.id.clone())
                             .or_insert_with(|| expected_track_state(track));
                         track.id.clone()
                     });
                     expected_path_matches
-                        .entry(file_path.clone())
+                        .entry(mapped.as_os_str().to_os_string())
                         .or_insert_with(|| track_id.clone());
+                    let (match_file_path, match_native_path) = if track_id.is_some() {
+                        (mapped.to_str().map(str::to_string), None)
+                    } else {
+                        (Some(native_path::display_text(&mapped)), Some(native_key))
+                    };
                     if track_id.is_some() {
                         summary.playlist_entries_matched += 1;
                     } else {
@@ -1277,7 +1283,8 @@ pub async fn prepare_rhythmbox_migration(
                     }
                     prepared_entries.push(PreparedPlaylistEntry {
                         track_id,
-                        file_path,
+                        match_file_path,
+                        match_native_path,
                     });
                 }
                 playlists.push(PreparedPlaylist {
@@ -1353,10 +1360,7 @@ pub async fn prepare_rhythmbox_migration(
             policy_digest,
             expected_path_matches: expected_path_matches
                 .into_iter()
-                .map(|(file_path, track_id)| ExpectedPathMatch {
-                    file_path,
-                    track_id,
-                })
+                .map(|(path, track_id)| ExpectedPathMatch { path, track_id })
                 .collect(),
             expected_tracks: expected_tracks.into_values().collect(),
             expected_playlist_name_presence,
@@ -1366,23 +1370,17 @@ pub async fn prepare_rhythmbox_migration(
     })
 }
 
-/// Library tracks by the exact text of their native paths, for matching the
-/// Unicode locations Rhythmbox stores.
+/// Library tracks by the exact bytes of their native paths, so that a
+/// Rhythmbox location matches exactly the file it names, whatever bytes its
+/// name holds (#258).
 ///
-/// A track whose native path is not valid UTF-8, or that has none (#258), is
-/// left out: its display text is a lossy rendering another file's exact name
-/// may share, so it must never be what a location matches.
-fn tracks_by_exact_path_text(tracks: &[track::Model]) -> HashMap<String, &track::Model> {
+/// A track with no native path, or one whose key doesn't decode here, is left
+/// out: its display text may be a lossy rendering that another file's exact
+/// name shares, so it must never be what a location matches.
+fn tracks_by_exact_native_path(tracks: &[track::Model]) -> HashMap<OsString, &track::Model> {
     tracks
         .iter()
-        .filter_map(|track| {
-            let text = track
-                .native_file_path()?
-                .into_os_string()
-                .into_string()
-                .ok()?;
-            Some((text, track))
-        })
+        .filter_map(|track| Some((track.native_file_path()?.into_os_string(), track)))
         .collect()
 }
 
@@ -1390,6 +1388,7 @@ fn expected_track_state(track: &track::Model) -> ExpectedTrackState {
     ExpectedTrackState {
         id: track.id.clone(),
         file_path: track.file_path.clone(),
+        native_path: track.native_path.clone(),
         play_count: track.play_count,
         last_played_at_ms: track.last_played_at_ms,
         rating: track.rating,
@@ -1474,10 +1473,10 @@ where
         .iter()
         .map(|track| (track.id.as_str(), track))
         .collect();
-    let current_by_path = tracks_by_exact_path_text(&current_tracks);
+    let current_by_path = tracks_by_exact_native_path(&current_tracks);
     for expected in &prepared.expected_path_matches {
         let current_track_id = current_by_path
-            .get(expected.file_path.as_str())
+            .get(expected.path.as_os_str())
             .map(|track| track.id.as_str());
         if current_track_id != expected.track_id.as_deref() {
             return Err(RhythmboxMigrationError::Stale);
@@ -1488,6 +1487,7 @@ where
             return Err(RhythmboxMigrationError::Stale);
         };
         if current.file_path != expected.file_path
+            || current.native_path != expected.native_path
             || current.play_count != expected.play_count
             || current.last_played_at_ms != expected.last_played_at_ms
             || current.rating != expected.rating
@@ -1577,8 +1577,8 @@ where
                 match_artist: Set(String::new()),
                 match_album: Set(String::new()),
                 match_duration_secs: Set(None),
-                match_native_path: Set(None),
-                match_file_path: Set(Some(entry.file_path.clone())),
+                match_native_path: Set(entry.match_native_path.clone()),
+                match_file_path: Set(entry.match_file_path.clone()),
             }
             .insert(transaction)
             .await?;
@@ -2199,6 +2199,208 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(request.summary().unmatched_tracks, 0);
+    }
+
+    /// A library track at `path`, whatever bytes its name holds, stored as a
+    /// scan stores one: its exact key, and its display text beside it.
+    #[cfg(unix)]
+    async fn seed_track_at_native_path(db: &DatabaseConnection, id: &str, path: &Path) {
+        let mut row: track::ActiveModel = seed_track(db, id, &local_path(&format!("{id}.seed")))
+            .await
+            .into();
+        row.file_path = Set(crate::local::native_path::display_text(path));
+        row.native_path = Set(Some(crate::local::native_path::encode(path).unwrap()));
+        row.update(db).await.expect("store the track's exact path");
+    }
+
+    #[cfg(unix)]
+    fn path_with_name(name: &[u8]) -> PathBuf {
+        use std::os::unix::ffi::OsStrExt;
+
+        local_path("x").with_file_name(std::ffi::OsStr::from_bytes(name))
+    }
+
+    /// A Rhythmbox location whose name is not valid UTF-8 matches exactly the
+    /// track at that native path, never one whose name only displays alike
+    /// (#258). A static-playlist entry that matches nothing keeps the exact
+    /// key it relinks by once its file is indexed, as an imported XSPF entry
+    /// does.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_location_that_is_not_utf8_matches_and_keeps_exactly_its_file() {
+        let db = database().await;
+        let wanted = path_with_name(b"caf\xe9.flac");
+        let look_alike = path_with_name(b"caf\xe8.flac");
+        let missing = path_with_name(b"gone\xff.flac");
+        let missing_look_alike = path_with_name(b"gone\xfe.flac");
+        seed_track_at_native_path(&db, "wanted", &wanted).await;
+        seed_track_at_native_path(&db, "look-alike", &look_alike).await;
+
+        let wanted_uri = file_uri(&wanted);
+        let missing_uri = file_uri(&missing);
+        let rhythmdb = format!(
+            "<rhythmdb version=\"2.0\"><entry type=\"song\"><location>{wanted_uri}</location><play-count>7</play-count></entry><entry type=\"song\"><location>{missing_uri}</location><play-count>9</play-count></entry></rhythmdb>"
+        );
+        let playlists = format!(
+            "<rhythmdb-playlists><playlist name=\"Odd names\" type=\"static\"><location>{wanted_uri}</location><location>{missing_uri}</location></playlist></rhythmdb-playlists>"
+        );
+        let import = parse_rhythmbox_documents(
+            rhythmdb.as_bytes(),
+            Some(playlists.as_bytes()),
+            RhythmboxImportLimits::default(),
+        )
+        .expect("parse names that are not UTF-8");
+        assert!(import.issues.is_empty());
+        let request = prepare_rhythmbox_migration(&db, import, RhythmboxMigrationPolicy::default())
+            .await
+            .expect("prepare names that are not UTF-8");
+        assert_eq!(
+            request.summary(),
+            &RhythmboxMigrationSummary {
+                source_tracks: 2,
+                matched_tracks: 1,
+                unmatched_tracks: 1,
+                play_counts_to_update: 1,
+                static_playlists_to_create: 1,
+                playlist_entries_matched: 1,
+                playlist_entries_unmatched: 1,
+                ..RhythmboxMigrationSummary::default()
+            }
+        );
+        assert_eq!(
+            apply_rhythmbox_migration(&db, &request)
+                .await
+                .expect("apply names that are not UTF-8"),
+            RhythmboxMigrationOutcome::Applied
+        );
+
+        let play_count = |id: &'static str| {
+            let db = db.clone();
+            async move {
+                track::Entity::find_by_id(id)
+                    .one(&db)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .play_count
+            }
+        };
+        assert_eq!(play_count("wanted").await, 7);
+        assert_eq!(
+            play_count("look-alike").await,
+            2,
+            "a look-alike is untouched"
+        );
+
+        let entries = playlist_entry::Entity::find().all(&db).await.unwrap();
+        let mut entries = entries;
+        entries.sort_by_key(|entry| entry.position);
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].track_id.as_deref(), Some("wanted"));
+        assert_eq!(
+            entries[0].match_native_path, None,
+            "a linked entry follows its track"
+        );
+        assert_eq!(
+            entries[0].match_file_path, None,
+            "lossy text is no evidence"
+        );
+        assert_eq!(entries[1].track_id, None);
+        assert_eq!(
+            entries[1].match_native_path,
+            Some(crate::local::native_path::encode(&missing).unwrap())
+        );
+        assert_eq!(
+            entries[1].match_file_path,
+            Some(crate::local::native_path::display_text(&missing)),
+            "display text is kept beside the key"
+        );
+
+        let manager = crate::local::playlist_manager::PlaylistManager::new(db.clone());
+        manager
+            .load_playlist_entries(&entries[1].playlist_id)
+            .await
+            .expect("the imported entries load");
+        seed_track_at_native_path(&db, "missing-look-alike", &missing_look_alike).await;
+        assert_eq!(manager.reconcile_all().await.expect("reconcile"), 0);
+        seed_track_at_native_path(&db, "missing", &missing).await;
+        assert_eq!(manager.reconcile_all().await.expect("reconcile"), 1);
+        let relinked = playlist_entry::Entity::find_by_id(entries[1].id.clone())
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(relinked.local_track_id.as_deref(), Some("missing"));
+    }
+
+    /// A location matches a track's native path byte for byte, as its text
+    /// did before #258, so a different spelling of the same path, such as a
+    /// doubled separator, matches nothing.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_location_matches_only_the_exact_bytes_of_a_track_path() {
+        let db = database().await;
+        let path = local_path("clean.flac");
+        seed_track(&db, "clean", &path).await;
+        let doubled = file_uri(&path).replacen("/music/", "/music//", 1);
+        let rhythmdb = format!(
+            "<rhythmdb version=\"2.0\"><entry type=\"song\"><location>{doubled}</location><play-count>9</play-count></entry></rhythmdb>"
+        );
+        let playlists = format!(
+            "<rhythmdb-playlists><playlist name=\"Doubled\" type=\"static\"><location>{doubled}</location></playlist></rhythmdb-playlists>"
+        );
+        let import = parse_rhythmbox_documents(
+            rhythmdb.as_bytes(),
+            Some(playlists.as_bytes()),
+            RhythmboxImportLimits::default(),
+        )
+        .unwrap();
+        assert!(import.issues.is_empty());
+        let request = prepare_rhythmbox_migration(&db, import, RhythmboxMigrationPolicy::default())
+            .await
+            .unwrap();
+        assert_eq!(request.summary().matched_tracks, 0);
+        assert_eq!(request.summary().unmatched_tracks, 1);
+        assert_eq!(request.summary().playlist_entries_matched, 0);
+        assert_eq!(request.summary().playlist_entries_unmatched, 1);
+    }
+
+    /// Display text can't show that a matched track's name changed to one
+    /// that displays alike, so apply compares the exact native path too.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn apply_is_stale_when_a_matched_name_changes_to_a_look_alike() {
+        let db = database().await;
+        let wanted = path_with_name(b"caf\xe9.flac");
+        let look_alike = path_with_name(b"caf\xe8.flac");
+        seed_track_at_native_path(&db, "wanted", &wanted).await;
+        let uri = file_uri(&wanted);
+        let rhythmdb = format!(
+            "<rhythmdb version=\"2.0\"><entry type=\"song\"><location>{uri}</location><play-count>7</play-count></entry></rhythmdb>"
+        );
+        let import =
+            parse_rhythmbox_documents(rhythmdb.as_bytes(), None, RhythmboxImportLimits::default())
+                .unwrap();
+        let request = prepare_rhythmbox_migration(&db, import, RhythmboxMigrationPolicy::default())
+            .await
+            .unwrap();
+        assert_eq!(request.summary().matched_tracks, 1);
+
+        let mut renamed: track::ActiveModel = track::Entity::find_by_id("wanted")
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap()
+            .into();
+        renamed.native_path = Set(Some(
+            crate::local::native_path::encode(&look_alike).unwrap(),
+        ));
+        renamed.update(&db).await.unwrap();
+
+        assert!(matches!(
+            apply_rhythmbox_migration(&db, &request).await,
+            Err(RhythmboxMigrationError::Stale)
+        ));
     }
 
     #[tokio::test]

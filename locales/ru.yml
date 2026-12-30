@@ -680,7 +680,6 @@ rhythmbox_migration:
     none: "Нет"
     omitted: "Скрыто дополнительных элементов: %{count}"
     empty_name: "(пустое название)"
-    non_unicode_path: "(путь невозможно показать)"
     document:
       rhythmdb: "rhythmdb.xml"
       playlists: "playlists.xml"
