@@ -93,15 +93,16 @@ libappindicator / libayatana-appindicator, which would pull GTK 3 into a GTK 4 p
   dropped and a hidden window is shown.
 - **Runtime.** ksni is built with its `zruntime` feature, and the watcher monitor with zbus's
   `default-rt`: zbus's own runtime, [zruntime], the one the Secret Service keyring uses too. Every
-  D-Bus user is on zbus 6.10 or later, which fixes RUSTSEC-2026-0724 (a message with an unknown
-  header field could stop zbus reading its connection) and RUSTSEC-2026-0740 (one message could cut
-  a program off from the bus or use up its memory), and only one zbus is built. zbus 6.10 runs its
-  connections on zruntime 0.3, while ksni and the keyring's secret-service crate still use zruntime
-  0.2 for their own tasks and blocking calls, so both are built until they move. Nothing enables
-  ksni's or zbus's `tokio` feature: with it, zbus would put connections made inside Tokio on Tokio,
-  the keyring's blocking-pool calls included. The item is served from zruntime's helper thread,
-  never the GTK main thread; menu updates go through one coalescing thread named `tributary-tray`,
-  so a slow host can't hold up the window.
+  D-Bus user is on zbus 6.12 or later, which fixes RUSTSEC-2026-0724 (a message with an unknown
+  header field could stop zbus reading its connection), RUSTSEC-2026-0740 (one message could cut
+  a program off from the bus or use up its memory), and RUSTSEC-2026-0752 (a deadlock could stop a
+  D-Bus service from answering calls), and only one zbus is built. zbus 6.10+ runs its connections
+  on zruntime 0.3, while ksni and the keyring's secret-service crate still use zruntime 0.2 for
+  their own tasks and blocking calls, so both are built until they move. Nothing enables ksni's or
+  zbus's `tokio` feature: with it, zbus would put connections made inside Tokio on Tokio, the
+  keyring's blocking-pool calls included. The item is served from zruntime's helper thread, never
+  the GTK main thread; menu updates go through one coalescing thread named `tributary-tray`, so a
+  slow host can't hold up the window.
 
 ### Windows: notification area
 

@@ -1705,8 +1705,8 @@ fn linux_dbus_users_share_one_patched_zbus_on_its_own_runtime() {
         "the keyring session must use zbus's runtime and the pure-Rust crypto backend"
     );
 
-    // RUSTSEC-2026-0724: zbus before 6.9.0 stops reading a connection when a
-    // message header carries an unknown field. One zbus, and a patched one.
+    // RUSTSEC-2026-0724 (< 6.9.0), RUSTSEC-2026-0740 (< 6.10.0), and
+    // RUSTSEC-2026-0752 (< 6.12.0): one zbus, and a patched one.
     let zbus = locked_version(ROOT_LOCK, "zbus");
     let release: Vec<u64> = zbus
         .split('.')
@@ -1714,8 +1714,8 @@ fn linux_dbus_users_share_one_patched_zbus_on_its_own_runtime() {
         .map(|part| part.parse().expect("numeric zbus version"))
         .collect();
     assert!(
-        release >= vec![6, 9],
-        "zbus {zbus} is affected by RUSTSEC-2026-0724"
+        release >= vec![6, 12],
+        "zbus {zbus} is affected by RUSTSEC-2026-0724, RUSTSEC-2026-0740, or RUSTSEC-2026-0752"
     );
 
     // An optional dependency appears in the lockfile only once some crate in
