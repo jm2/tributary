@@ -78,6 +78,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Desktop message bus on Linux, again** — Another program on the desktop's message bus can no
   longer cut Tributary off from it, or make it use up memory, with one message. Updated the D-Bus
   library again to fix a second published flaw (RUSTSEC-2026-0740).
+- **Desktop message bus deadlock on Linux** — Updated the D-Bus library to 6.12 to fix a deadlock
+  that could stop a D-Bus service from answering calls while its objects change (RUSTSEC-2026-0752).
 
 ## [0.8.0] — 2026-12-24
 
